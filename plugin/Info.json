@@ -1,0 +1,32 @@
+{
+  "name": "IINA-Motion",
+  "identifier": "com.bak2ya.iina-motion-exp2e-playhead",
+  "version": "0.4.40",
+  "entry": "main.js",
+  "permissions": [
+    "network-request",
+    "show-osd",
+    "file-system",
+    "show-alert"
+  ],
+  "allowedDomains": [
+    "127.0.0.1",
+    "api.github.com"
+  ],
+  "description": "Automatic 60fps MVTools playback with original subtitles. Requires the 2W.4 bridge.",
+  "author": {
+    "name": "Bak2ya"
+  },
+  "sidebarTab": {
+    "name": "IINA-Motion"
+  },
+  "preferencesPage": "preferences.html",
+  "preferenceDefaults": {
+    "auto_start_60fps": true,
+    "show_status_osd": true,
+    "adaptive_fps_preview": false,
+    "original_first_preview": false,
+    "shortcut_enabled": true,
+    "shortcut_key": "Ctrl+Shift+m"
+  }
+}

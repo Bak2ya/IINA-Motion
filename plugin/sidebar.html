@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>IINA-Motion</title>
+  <style>
+    :root { color-scheme: light dark; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+    [hidden] { display: none !important; }
+    body { margin: 0; padding: 16px; color: CanvasText; background: Canvas; }
+    header { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    h1 { font-size: 16px; margin: 0; }
+    small, #position { opacity: .72; font-variant-numeric: tabular-nums; }
+    #status { font-size: 14px; font-weight: 600; margin: 20px 0 4px; }
+    #detail { margin: 8px 0 14px; line-height: 1.5; }
+    #localStreamHint { margin: -6px 0 14px; line-height: 1.45; font-size: 12px; opacity: .72; }
+    dl { margin: 12px 0; display: grid; grid-template-columns: minmax(84px, auto) 1fr; gap: 6px 10px; }
+    dt { opacity: .72; }
+    dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    #outputLabel { align-self: center; }
+    #outputFPS { display: flex; justify-content: flex-end; align-items: baseline; column-gap: .25em;
+      color: color-mix(in srgb, AccentColor 75%, CanvasText); white-space: nowrap; }
+    #outputNumber { font-size: 1.65em; font-weight: 600; line-height: 1.15; }
+    #outputUnit { font-size: .86em; }
+    #outputFPS.unmeasured #outputUnit { visibility: hidden; }
+    details { margin-top: 16px; }
+    #reportState { overflow-wrap: anywhere; white-space: pre-line; }
+    #engineState { margin: 8px 0 12px; }
+    #installation { margin: 14px 0; }
+    #installHint, #installSteps { margin: 7px 0 0; line-height: 1.5; }
+    #installSteps { padding-inline-start: 1.4em; }
+    #installSteps li + li { margin-top: 4px; }
+    .install-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    button { font: inherit; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .55; }
+    #toggle { width: 100%; padding: 7px 10px; }
+    .secondary { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
+    .secondary button { padding: 4px 6px; }
+    #playbackSettings { margin: 12px 0; display: grid; gap: 2px; }
+    .setting-row { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+      gap: 6px; align-items: center; min-height: 26px; }
+    .setting-name { font-weight: 600; }
+    .accessories { display: flex; align-items: center; justify-content: flex-end; gap: 3px; }
+    .summary-text, .verification, #shortcutLabel, #legacyMode { font-size: 11px;
+      opacity: 1; color: color-mix(in srgb, CanvasText 72%, Canvas); }
+    #shortcutLabel { font-variant-numeric: tabular-nums; font-family: inherit; margin-inline-end: 3px; }
+    #playbackSettings fieldset { display: grid; gap: 2px; border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+    .mode-name { display: flex; align-items: center; gap: 6px; }
+    .mode-name input { flex: none; width: 13px; height: 13px; margin: 0; accent-color: AccentColor; }
+    #playbackSettings.neutral .mode-name input { accent-color: GrayText; }
+    .mode-name input:disabled + label { color: color-mix(in srgb, CanvasText 70%, Canvas); }
+    .switch { appearance: none; flex: none; width: 30px; height: 18px; margin: 0;
+      padding: 2px; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
+      border-radius: 18px; background: color-mix(in srgb, CanvasText 20%, transparent); }
+    .switch::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%;
+      background: white; box-shadow: 0 1px 2px #0003; }
+    .switch:checked { background: AccentColor; border-color: AccentColor; }
+    .switch:checked::before { transform: translateX(12px); }
+    #playbackSettings :focus-visible { outline: 2px solid AccentColor; outline-offset: 2px; }
+    .tip-trigger { display: inline-grid; place-items: center; width: 19px; height: 22px; padding: 0;
+      color: color-mix(in srgb, CanvasText 70%, Canvas); background: none; border: 0; border-radius: 4px; }
+    .tip-trigger:hover { color: CanvasText; background: color-mix(in srgb, CanvasText 8%, Canvas); }
+    .tip-trigger svg { width: 14px; height: 14px; fill: none; stroke: currentColor;
+      stroke-width: 1.35; stroke-linecap: round; stroke-linejoin: round; }
+    .tooltip { position: fixed; z-index: 2; pointer-events: auto; box-sizing: border-box;
+      inline-size: min(240px, calc(100vw - 16px)); padding: 8px 10px; line-height: 1.5;
+      max-block-size: calc(100vh - 16px); overflow: auto;
+      font-size: 12px; word-break: keep-all; color: CanvasText; background: Canvas;
+      border: 1px solid color-mix(in srgb, CanvasText 22%, Canvas); border-radius: 7px;
+      box-shadow: 0 2px 10px #0003; }
+    .auxiliary { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-height: 23px; }
+    #restoreMode { border: 0; background: none; padding: 2px 0; color: LinkText; font-size: 11px; }
+    #restoreMode:hover { text-decoration: underline; }
+    #playback { border-top: 1px solid color-mix(in srgb, CanvasText 14%, transparent); padding-top: 12px; }
+    #status { margin-top: 0; }
+    @media (max-width: 270px) {
+      body { padding: 12px; }
+      .accessories { gap: 1px; }
+      #smoothSummary { display: none; }
+    }
+    @media (max-width: 220px) { .summary-text { display: none; } }
+    @media (max-height: 200px) {
+      body { padding: 8px 12px; }
+      #playbackSettings { margin: 8px 0; gap: 0; }
+      #playbackSettings fieldset { gap: 0; }
+      .setting-row { min-height: 22px; }
+      .tip-trigger, .auxiliary { min-height: 0; height: 20px; }
+    }
+  </style>
+</head>
+<body>
+  <header><h1>IINA-Motion</h1><small id="version"></small></header>
+  <section id="playbackSettings" aria-label="보간 설정">
+    <div class="setting-row">
+      <label class="setting-name" for="autoStart">자동 보간 시작</label>
+      <span class="accessories">
+        <kbd id="shortcutLabel"></kbd>
+        <button type="button" class="tip-trigger" aria-label="자동 보간 시작 도움말" aria-describedby="autoStartHelp">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.1a1.8 1.8 0 1 1 2.5 1.7c-.6.3-.8.6-.8 1.1m.1 2h0"/></svg>
+        </button>
+        <span id="autoStartHelp" class="tooltip" role="tooltip" hidden>영상을 열면 자동으로 60fps 보간을 시작합니다. 수동 보간은 언제든 사용할 수 있습니다.</span>
+        <input class="switch" id="autoStart" type="checkbox" role="switch" disabled
+          aria-describedby="autoStartHelp shortcutLabel">
+      </span>
+    </div>
+    <fieldset aria-label="보간 재생 방식">
+      <div class="setting-row">
+        <span class="mode-name">
+          <input id="fastMode" type="radio" name="playbackMode" value="fast" disabled
+            aria-describedby="fastHelp fastSeekNote">
+          <label for="fastMode">빠른 보간 우선</label>
+        </span>
+        <span class="accessories">
+          <small class="summary-text">빠른 60fps</small>
+          <button type="button" class="tip-trigger" aria-label="빠른 보간 우선 도움말" aria-describedby="fastHelp">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.1a1.8 1.8 0 1 1 2.5 1.7c-.6.3-.8.6-.8 1.1m.1 2h0"/></svg>
+          </button>
+          <span id="fastHelp" class="tooltip" role="tooltip" hidden>영상을 열거나 재생 위치를 이동하면 가능한 한 빠르게 60fps 보간을 적용합니다.</span>
+          <button type="button" class="tip-trigger" aria-label="빠른 보간 우선 주의" aria-describedby="fastSeekNote">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.2 2.2a.9.9 0 0 1 1.6 0l5.5 9.5a.9.9 0 0 1-.8 1.4h-11a.9.9 0 0 1-.8-1.4Z M8 5.6v3.1m0 2.2h0"/></svg>
+          </button>
+          <span id="fastSeekNote" class="tooltip" role="tooltip" hidden>재생 위치를 이동할 때 잠시 버퍼링될 수 있습니다. 간혹 탐색이 한 번에 반영되지 않아 다시 입력해야 할 수 있습니다.</span>
+        </span>
+      </div>
+      <div class="setting-row">
+        <span class="mode-name">
+          <input id="smoothMode" type="radio" name="playbackMode" value="smooth" disabled
+            aria-describedby="smoothStatus smoothHelp smoothSeekNote">
+          <label for="smoothMode">부드러운 재생 우선</label>
+        </span>
+        <span class="accessories">
+          <small class="summary-text" id="smoothSummary">연속성 우선</small>
+          <small class="verification" id="smoothStatus">실험 중</small>
+          <button type="button" class="tip-trigger" aria-label="부드러운 재생 우선 도움말" aria-describedby="smoothHelp">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.1a1.8 1.8 0 1 1 2.5 1.7c-.6.3-.8.6-.8 1.1m.1 2h0"/></svg>
+          </button>
+          <span id="smoothHelp" class="tooltip" role="tooltip" hidden>한 영상 트랙에서 60fps 보간을 이어가는 실험적 기능입니다. 준비가 부족하면 원본을 재생하다가 보간을 다시 적용합니다.</span>
+          <button type="button" class="tip-trigger" aria-label="부드러운 재생 우선 주의" aria-describedby="smoothSeekNote">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M7.2 2.2a.9.9 0 0 1 1.6 0l5.5 9.5a.9.9 0 0 1-.8 1.4h-11a.9.9 0 0 1-.8-1.4Z M8 5.6v3.1m0 2.2h0"/></svg>
+          </button>
+          <span id="smoothSeekNote" class="tooltip" role="tooltip" hidden>빠른 보간 우선보다 재생이 더 부드럽다는 점은 아직 확인되지 않았습니다. 간혹 탐색이 한 번에 반영되지 않아 다시 입력해야 할 수 있습니다.</span>
+        </span>
+      </div>
+    </fieldset>
+    <div class="auxiliary">
+      <span id="legacyMode" role="status" hidden>기존 HLS 선택됨</span>
+      <button id="restoreMode" type="button" hidden aria-describedby="nextStartHelp">기존 HLS로 복원</button>
+      <button type="button" class="tip-trigger" aria-label="재생 방식 적용 시점" aria-describedby="nextStartHelp">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.1a1.8 1.8 0 1 1 2.5 1.7c-.6.3-.8.6-.8 1.1m.1 2h0"/></svg>
+      </button>
+      <span id="nextStartHelp" class="tooltip" role="tooltip" hidden>저장한 재생 방식은 다음 보간 시작부터 적용됩니다.</span>
+    </div>
+    <p id="shortcutStatus" role="status" hidden></p>
+  </section>
+  <section id="playback" aria-label="보간 재생">
+    <p id="status" aria-live="polite">연결 확인 중</p>
+    <div id="position"></div>
+    <dl id="media" hidden>
+      <dt>원본 FPS</dt><dd id="sourceFPS">—</dd>
+      <dt>원본 영상</dt><dd id="sourceFormat">—</dd>
+      <dt>목표 FPS</dt><dd>60 fps</dd>
+      <dt id="activeModeLabel" hidden>적용 방식</dt><dd id="activeMode" hidden></dd>
+      <dt id="outputLabel">현재 출력 예상 FPS</dt>
+      <dd id="outputFPS" class="unmeasured"><span id="outputNumber">—</span> <span id="outputUnit">fps</span></dd>
+    </dl>
+    <p id="detail" role="status" aria-live="polite">IINA가 보조 엔진을 확인하고 있습니다.</p>
+    <p id="localStreamHint" hidden>IINA에 표시되는 전송 속도는 이 Mac 안에서 보간 데이터를 읽는 속도입니다.</p>
+    <p id="engineState" aria-live="polite"></p>
+    <section id="installation" hidden aria-label="보간 엔진 설치">
+      <div class="install-actions">
+        <button id="installGuide" type="button" aria-expanded="false" aria-controls="installSteps">설치 안내 열기</button>
+        <button id="download" type="button">공식 프로젝트 열기</button>
+      </div>
+      <p id="installHint" role="status" aria-live="polite"></p>
+      <ol id="installSteps" hidden>
+        <li>이미 받은 설치 ZIP이 있다면 Finder에서 압축을 풉니다. 공개 설치 파일이 있으면 다운로드 버튼에서 받을 수 있습니다.</li>
+        <li>폴더 안의 <strong>Install-IINA-Motion.command</strong>를 더블클릭합니다.</li>
+        <li>필요할 때 macOS의 관리자 승인 또는 Xcode 명령줄 도구 설치 안내를 확인합니다. IINA 설치 창이 열리면 플러그인 설치나 교체를 확인합니다.</li>
+        <li>IINA-Motion 패널에서 <strong>연결 확인</strong>을 누릅니다.</li>
+      </ol>
+    </section>
+    <button id="toggle" type="button" disabled>60fps 켜기</button>
+    <div class="secondary">
+      <button id="choose" type="button" disabled>다른 영상 선택…</button>
+      <button id="refresh" type="button">연결 확인</button>
+    </div>
+  </section>
+  <details>
+    <summary>상세 진단</summary>
+    <dl>
+      <dt>엔진</dt><dd id="engine">—</dd>
+      <dt>디스플레이</dt><dd id="displayFPS">—</dd>
+      <dt>프레임 간격</dt><dd id="cadence">—</dd>
+      <dt>보간 방식</dt><dd id="timeline">—</dd>
+      <dt>재생 지표 대상</dt><dd id="metricScope">—</dd>
+      <dt id="cacheLabel">캐시 잔량</dt><dd id="cache">—</dd>
+      <dt>출력 드롭</dt><dd id="drops">—</dd>
+      <dt>디코더 드롭</dt><dd id="decoderDrops">—</dd>
+    </dl>
+    <button id="report" type="button" disabled>진단보고서 만들기</button>
+    <button id="reveal" type="button" hidden>Finder에서 보기</button>
+    <button id="export" type="button" hidden>다른 폴더에 복사…</button>
+    <p id="reportState" role="status" aria-live="polite"></p>
+  </details>
+  <script>
+    const elements = Object.fromEntries(['version','status','position','detail','toggle','choose','refresh',
+      'media','sourceFPS','sourceFormat','outputFPS','outputNumber','engine','displayFPS','cache','drops','decoderDrops',
+      'cacheLabel','localStreamHint','report','reportState','reveal','export','shortcutStatus','cadence','timeline','metricScope','installation','download','installHint','installGuide','installSteps','engineState',
+      'playbackSettings','autoStart','shortcutLabel','fastMode','smoothMode',
+      'legacyMode','restoreMode','activeMode','activeModeLabel']
+      .map(id => [id, document.getElementById(id)]));
+    const labels = {
+      checking:'연결 확인 중', idle:'원본 재생', preparing:'60fps 준비 중', playing:'60fps 보간 중',
+      engine_preparing:'보간 엔진 준비 중', source_analyzing:'원본 분석 중',
+      first_av:'현재 위치 영상·오디오 생성 중', switching:'보간 재생으로 전환 중',
+      seek_preparing:'탐색 위치 준비 중', source_rate:'원본 FPS 재생', adaptive_active:'적응형 재생',
+      restoring:'원본 복귀 중', finished:'재생 완료', failed:'보간 실패', unsupported:'원본 재생 · 보간 불가', in_use:'다른 창에서 사용 중'
+    };
+    const modeLabels = {fast:'빠른 보간 우선',smooth:'부드러운 재생 우선',legacy:'기존 HLS'};
+    const engineLabels = {
+      checking:'엔진 연결 확인 중', ready:'사용 가능', missing:'미설치', damaged:'재설치 필요',
+      mismatch:'버전 불일치', outdated:'업데이트 가능', dependency:'Python 설치 필요'
+    };
+    const releaseLabels = {
+      unchecked:'받아 둔 설치 ZIP을 이용할 수 있습니다.',
+      checking:'공개 설치 파일을 확인하는 중입니다.',
+      unpublished:'이 버전의 설치 파일은 아직 공개되지 않았습니다. 받아 둔 설치 ZIP을 이용해 주세요.',
+      unavailable:'공개 설치 파일을 확인하지 못했습니다. 공식 프로젝트 페이지나 받아 둔 설치 ZIP을 이용해 주세요.',
+      available:'공개 릴리스의 설치 ZIP을 내려받아 주세요.'
+    };
+    let connected = false;
+    const bridge = window.iina;
+    const send = (action,value) => bridge && bridge.postMessage('action',value===undefined ? {action} : {action,value});
+    const value = (x,suffix='') => Number.isFinite(x) ? Number(x.toFixed(3)) + suffix : '—';
+    function timestamp(seconds) {
+      const total = Math.floor(seconds);
+      const minutes = Math.floor(total / 60);
+      return minutes + ':' + String(total % 60).padStart(2,'0');
+    }
+    function draw(state) {
+      connected = true;
+      elements.version.textContent = state.version;
+      const media = state.media || {};
+      elements.media.hidden = !state.media;
+      elements.sourceFPS.textContent = value(media.fps,' fps');
+      const size = media.width && media.height ? media.width + '×' + media.height : '';
+      elements.sourceFormat.textContent = [size,media.codec?.toUpperCase()].filter(Boolean).join(' · ') || '—';
+      const measuredFPS=Number.isFinite(state.outputFPS) && state.outputFPS>0;
+      elements.outputNumber.textContent = measuredFPS ? state.outputFPS.toFixed(2) : '—';
+      elements.outputFPS.classList.toggle('unmeasured',!measuredFPS);
+      elements.engine.textContent = state.bridgeRevision || '—';
+      elements.displayFPS.textContent = value(state.displayFPS,' Hz');
+      const cadence=media.cadence;
+      const cadenceLabels={constant:'일정함',variable:'서로 다름',unverified:'확인 못 함'};
+      elements.cadence.textContent= !cadence ? '—' :
+        ['평균 '+value(cadence.avg_fps,' fps')+' / 기준 '+value(cadence.reference_fps,' fps'),
+         cadenceLabels[cadence.status] ? '표본 '+cadenceLabels[cadence.status] : '', Number.isFinite(cadence.min_interval_ms) ?
+         value(cadence.min_interval_ms)+'–'+value(cadence.max_interval_ms,' ms') : ''].filter(Boolean).join(' · ');
+      elements.timeline.textContent = media.supported===false ? '원본 유지' :
+        ({cfr:'일정한 프레임 간격',pts:'원본 표시 시각 기준'})[media.timeline] || '확인 전';
+      elements.metricScope.textContent={original:'원본 재생 (IINA)',motion:state.originalFirst?'보간 영상 트랙 (IINA)':'보간 스트림 (IINA)'}[state.metricScope]||'재생 전환 중 또는 미수집';
+      const preparedVideo = state.originalFirst && state.metricScope==='motion';
+      elements.cacheLabel.textContent = preparedVideo ? '준비된 영상 잔량' : '캐시 잔량';
+      elements.cache.textContent = state.metricScope ?
+        value(preparedVideo ? state.preparedVideoSeconds : state.cacheSeconds,'초') : '—';
+      elements.drops.textContent = state.metricScope ? value(state.drops) : '—';
+      elements.decoderDrops.textContent = state.metricScope ? value(state.decoderDrops) : '—';
+      elements.report.disabled = !state.canReport;
+      elements.reportState.textContent = state.reportState || '';
+      elements.reveal.hidden = !state.reportReady;
+      elements.export.hidden = !state.reportReady;
+      elements.export.disabled = elements.reveal.disabled = !state.canReport;
+      elements.shortcutStatus.hidden=!state.shortcutStatus;
+      elements.shortcutStatus.textContent=state.shortcutStatus||'';
+      elements.autoStart.disabled = elements.fastMode.disabled = elements.smoothMode.disabled = false;
+      elements.autoStart.checked = state.autoStart === true;
+      elements.playbackSettings.classList.toggle('neutral', !elements.autoStart.checked);
+      elements.fastMode.checked = state.playbackMode === 'fast';
+      elements.smoothMode.checked = state.playbackMode === 'smooth';
+      const appliedMode = modeLabels[state.activePlaybackMode];
+      elements.activeModeLabel.hidden = elements.activeMode.hidden = !appliedMode;
+      elements.activeMode.textContent = appliedMode ? appliedMode +
+        ({indexed_matroska:' · 연속 보간',original:' · 원본 재생'}[state.videoSupply] || '') : '';
+      const legacy = state.playbackMode === 'legacy';
+      elements.legacyMode.hidden = !legacy;
+      elements.restoreMode.hidden = legacy;
+      if (elements.shortcutLabel.textContent !== state.shortcutLabel) {
+        elements.shortcutLabel.textContent = state.shortcutLabel || '';
+      }
+      const engine = engineLabels[state.engineState] || engineLabels.checking;
+      elements.engineState.textContent = ['보간 엔진',state.bridgeRevision,engine].filter(Boolean).join(' · ');
+      elements.installation.hidden = state.engineState==='checking' || state.engineState==='ready';
+      elements.download.textContent = state.releaseState==='available' ? '보간 엔진 다운로드' : '공식 프로젝트 열기';
+      elements.installHint.textContent = state.linkError || releaseLabels[state.releaseState] || releaseLabels.unchecked;
+      elements.status.textContent = labels[state.status] || labels.checking;
+      // These two messages repeat the primary status in the normal 60fps routes.
+      const details = state.detail || '';
+      const redundant = state.status==='playing' && ['60fps 보간 중','정상 보간 재생 · 60fps'].includes(details);
+      elements.detail.textContent = redundant ? '' : details;
+      elements.detail.hidden = !elements.detail.textContent;
+      elements.localStreamHint.hidden=!(state.localStream && (state.status==='seek_preparing' || state.status==='switching'));
+      elements.position.textContent = state.position === null ? '' :
+        timestamp(state.position) + ' / ' + timestamp(state.duration);
+      elements.toggle.textContent = state.active ? '60fps 끄기' :
+        state.canStop ? '준비 취소' : '60fps 켜기';
+      elements.toggle.disabled = !(state.canStart || state.canStop);
+      elements.choose.disabled = !state.canChoose;
+      elements.refresh.disabled = !!state.busy || !!state.checking;
+      elements.refresh.textContent = state.checking ? '확인 중…' : '연결 확인';
+    }
+    elements.toggle.onclick = () => send('toggle');
+    elements.choose.onclick = () => send('choose');
+    elements.refresh.onclick = () => send('refresh');
+    elements.report.onclick = () => send('report');
+    elements.reveal.onclick = () => send('reveal');
+    elements.export.onclick = () => send('export');
+    elements.download.onclick = () => send('download');
+    elements.autoStart.onchange = () => send('set_auto_start',elements.autoStart.checked);
+    elements.fastMode.onchange = () => {
+      if (elements.fastMode.checked) send('set_playback_mode','fast');
+    };
+    elements.smoothMode.onchange = () => {
+      if (elements.smoothMode.checked && !elements.smoothMode.disabled) send('set_playback_mode','smooth');
+    };
+    elements.restoreMode.onclick = () => {
+      elements.fastMode.focus();
+      send('set_playback_mode','legacy');
+    };
+    elements.installGuide.onclick = () => {
+      const open = elements.installSteps.hidden;
+      elements.installSteps.hidden = !open;
+      elements.installGuide.textContent = open ? '설치 안내 닫기' : '설치 안내 열기';
+      elements.installGuide.setAttribute('aria-expanded',String(open));
+      if (open) send('check_release');
+    };
+    let activeTip = null;
+    let hideTipTimer = null;
+    function hideTip() {
+      clearTimeout(hideTipTimer);
+      if (activeTip) activeTip.tip.hidden = true;
+      activeTip = null;
+    }
+    function showTip(button, tip) {
+      hideTip();
+      tip.hidden = false;
+      const anchor = button.getBoundingClientRect();
+      const box = tip.getBoundingClientRect();
+      const left = Math.max(8, Math.min(anchor.right - box.width, window.innerWidth - box.width - 8));
+      const below = anchor.bottom + 4;
+      const above = anchor.top - box.height - 4;
+      const top = below + box.height + 8 <= window.innerHeight ? below : Math.max(8, above);
+      tip.style.left = left + 'px';
+      tip.style.top = top + 'px';
+      activeTip = {button, tip};
+    }
+    for (const button of document.querySelectorAll('.tip-trigger')) {
+      const tip = document.getElementById(button.getAttribute('aria-describedby'));
+      const leave = () => {
+        if (activeTip?.button === button) hideTipTimer = setTimeout(() => {
+          if (activeTip?.button === button && document.activeElement !== button && !tip.matches(':hover')) hideTip();
+        },100);
+      };
+      button.addEventListener('pointerenter', () => showTip(button, tip));
+      button.addEventListener('pointerleave', leave);
+      button.addEventListener('focus', () => showTip(button, tip));
+      button.addEventListener('blur', () => { if (activeTip?.button === button) hideTip(); });
+      button.addEventListener('click', () => showTip(button, tip));
+      tip.addEventListener('pointerenter', () => clearTimeout(hideTipTimer));
+      tip.addEventListener('pointerleave', leave);
+    }
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && activeTip) {
+        event.stopPropagation();
+        hideTip();
+      }
+    });
+    window.addEventListener('resize', hideTip);
+    window.addEventListener('scroll', hideTip);
+    if (bridge) bridge.onMessage('state',draw);
+    function hello() {
+      if (!connected && bridge) bridge.postMessage('ready',{});
+    }
+    hello();
+    setTimeout(hello,400);
+    setTimeout(hello,1400);
+    setTimeout(() => {
+      if (!connected) elements.detail.textContent = '패널이 연결되지 않았습니다. 플러그인 메뉴에서 IINA-Motion을 열어 주세요.';
+    },3000);
+  </script>
+</body>
+</html>
