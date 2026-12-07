@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-PLUGIN="$DIR/IINA-Motion-2W.52.iinaplgz"
+PLUGIN="$DIR/Resources/plugin/IINA-Motion-2W.52.iinaplgz"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -60,33 +60,31 @@ prepare_tools() {
     fi
 }
 
-install_runtime() { "$1" -B "$DIR/bridge_install.py" install; }
+install_runtime() { "$1" -B "$DIR/Resources/engine/bridge_install.py" install; }
 install_iina() { brew install --cask iina; }
-recover_startup() { "$1" -B "$DIR/bridge_install.py" recover-startup; }
+recover_startup() { "$1" -B "$DIR/Resources/engine/bridge_install.py" recover-startup; }
 open_plugin() { /usr/bin/open -a "$1" "$PLUGIN"; }
-verify_bundle() { (cd -- "$DIR" && /usr/bin/shasum -a 256 -c SHA256SUMS >/dev/null); }
+verify_bundle() { (cd -- "$DIR" && /usr/bin/shasum -a 256 -c Resources/SHA256SUMS >/dev/null); }
 
 main() {
     [[ "$(/usr/bin/uname -s)" == Darwin ]] || die '이 설치 파일은 macOS에서 실행합니다.'
     local mode="${1:-install}"
-    [[ -r "$PLUGIN" && -r "$DIR/bridge_install.py" && -r "$DIR/SHA256SUMS" ]] ||
+    [[ -r "$PLUGIN" && -r "$DIR/Resources/engine/bridge_install.py" && -r "$DIR/Resources/SHA256SUMS" ]] ||
         die 'ZIP 전체를 압축 해제한 다음 그 폴더 안의 설치 파일을 실행해 주세요.'
+    verify_bundle || die '파일 검사에 실패했습니다. ZIP을 다시 풀어 주세요.'
     if [[ "$mode" == check ]]; then
-        verify_bundle ||
-            die '파일 검사에 실패했습니다. ZIP을 다시 풀어 주세요.'
-        printf '2W.52 설치 파일 검사를 통과했습니다.\n'
+        printf 'v0.5.1 설치 파일 검사를 통과했습니다.\n'
         return 0
     fi
-    printf 'IINA-Motion 2W.52\n'
+    printf 'IINA-Motion v0.5.1 · 2YA.v01\n'
 
     local python app result=3
     python=$(find_python || true)
     if [[ "$mode" == rollback ]]; then
         [[ -n "$python" ]] || die '복원에 필요한 Python 3을 찾지 못했습니다.'
-        "$python" -B "$DIR/bridge_install.py" rollback
+        "$python" -B "$DIR/Resources/engine/bridge_install.py" rollback
         return
     fi
-    verify_bundle || die '파일 검사에 실패했습니다. ZIP을 다시 풀어 주세요.'
     printf '\n보조 엔진과 영상 도구를 확인합니다.\n'
     if [[ -n "$python" ]]; then
         result=0
@@ -126,9 +124,6 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     done
     if [[ -t 0 && "$pause" == yes && "$mode" != check ]]; then
         trap 'read -r -p "Return으로 닫기: " _ || true' EXIT
-    fi
-    if [[ "$mode" == install ]]; then
-        verify_bundle || die '파일 검사에 실패했습니다. ZIP을 다시 풀어 주세요.'
     fi
     main "$mode"
 fi

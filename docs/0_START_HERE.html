@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IINA-Motion 설치 안내</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f8fc;--panel:#fff;--ink:#182338;--muted:#475670;--accent:#1559bf;--line:#d5ddec}
+@media(prefers-color-scheme:dark){:root{--bg:#121923;--panel:#192332;--ink:#edf3ff;--muted:#b2c2d9;--accent:#99c6ff;--line:#35465e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.65 system-ui,-apple-system,sans-serif}main,nav{width:min(46rem,100% - 2rem);margin:auto}nav{display:flex;justify-content:flex-end;gap:.7rem;padding:1.1rem 0}button{font:inherit;background:var(--panel);color:var(--accent);border:1px solid var(--line);border-radius:.5rem;padding:.25rem .8rem;cursor:pointer}button[aria-pressed=true]{background:var(--accent);color:var(--bg)}a{color:var(--accent)}header{padding:1.5rem 0 1rem}h1{font-size:clamp(2rem,6vw,3.7rem);line-height:1.12;margin:0}h2{font-size:1.25rem;line-height:1.35;margin:.15rem 0 .7rem}section{padding:1rem 1.25rem;margin:1rem 0;background:var(--panel);border:1px solid var(--line);border-radius:.8rem}code{overflow-wrap:anywhere;color:var(--accent)}p,li{margin:.4rem 0}small,footer{color:var(--muted)}footer{margin:1.5rem 0 2.5rem}a:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+</style>
+</head>
+<body>
+<nav aria-label="Language"><button type="button" lang="ko" data-lang="ko" aria-pressed="true">한국어</button><button type="button" lang="en" data-lang="en" aria-pressed="false">English</button></nav>
+<main>
+<article id="ko" lang="ko">
+<header><h1>IINA-Motion 설치</h1><p>Installer v0.5.1 · 엔진 2YA.v01</p><small>macOS용 IINA에서 지원되는 영상을 최대 60fps로 보간합니다.</small></header>
+<section><h2>설치하기</h2>
+<ol><li>Apple Silicon Mac과 인터넷 연결을 준비합니다. 이미 설치된 호환 도구는 재사용합니다.</li><li>ZIP 전체를 압축 해제하고 IINA를 종료합니다.</li><li>Finder에서 이 안내서 옆의 <code>Install-IINA-Motion.command</code>를 더블클릭합니다.</li><li>필요하면 설치기가 공식 IINA나 Homebrew를 통해 영상 도구를 설치합니다. 터미널의 설치·인증 안내를 확인합니다.</li><li>IINA의 플러그인 설치 또는 업데이트를 승인합니다. 지원 영상에서 IINA-Motion 사이드바를 열어 엔진 <strong>2YA.v01</strong>과 60fps 보간 상태를 확인합니다.</li></ol></section>
+<section><h2>설치 파일이 열리지 않나요?</h2>
+<p>Gatekeeper는 인터넷에서 내려받은 파일의 최초 실행을 제한할 수 있습니다. 이 Installer에는 Apple Developer ID 서명과 공증이 적용되어 있지 않습니다.</p>
+<p>공식 <a href="https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.1">GitHub 릴리스</a>에서 ZIP과 같은 이름의 <code>.sha256</code> 파일을 함께 받습니다. 터미널에서 두 파일이 있는 폴더로 이동해 <code>shasum -a 256 -c IINA-Motion-v0.5.1_Mac-Installer.zip.sha256</code>을 실행합니다. 결과가 <code>OK</code>인지 확인합니다.</p>
+<ol><li>출처와 체크섬을 확인했다면 Finder에서 설치 파일 열기를 한 번 시도합니다.</li><li>개발자 확인 경고라면 시스템 설정 → 개인정보 보호 및 보안 → 보안에서 해당 파일의 <strong>그래도 열기</strong>를 확인합니다.</li><li>계속 진행하기로 결정했다면 macOS 인증과 재확인 대화상자를 완료한 뒤 설치를 진행합니다.</li></ol>
+<p>메뉴 문구는 macOS 버전에 따라 다릅니다. 옵션이 없으면 정확한 파일을 열려고 했는지, Mac에 관리 정책이 적용되는지 확인하세요. 실행 권한 오류라면 Finder 기본 압축 해제 도구로 공식 ZIP 전체를 새 폴더에 풀어 다시 확인합니다.</p>
+<p><strong>악성코드 감지, 손상 경고 또는 체크섬 불일치가 있으면 실행을 중단하세요.</strong> <a href="https://support.apple.com/ko-kr/102445">Apple 공식 안내</a></p></section>
+<section><h2>재생 모드와 지원 범위</h2><p>일반 모드는 자원 사용과 보간을 조율합니다. 고성능 모드는 조건을 충족하는 FHD HEVC Main 10 SDR에 더 많은 준비 자원을 사용합니다. 지원 범위를 벗어난 영상이나 준비가 부족한 구간에서는 원본 재생을 유지합니다. 탐색이 한 번에 반영되지 않는 경우 다시 입력해야 할 수 있습니다.</p></section>
+<section><h2>업데이트, 제거 및 복구</h2><p>업데이트할 때도 루트의 통합 설치 파일을 실행합니다. 제거는 <code>Uninstall-IINA-Motion.command</code>로 먼저 범위를 확인합니다. 실제 제거는 터미널에서 해당 파일 경로 뒤에 <code>--apply</code>를 붙이고 안내에 따라 승인합니다. 설정과 로그는 기본적으로 유지됩니다.</p><p>이전 버전이 필요하면 IINA를 종료한 뒤 이전 공식 Installer로 엔진과 플러그인을 함께 복원합니다. 문제가 있다면 IINA-Motion 사이드바의 상세 진단에서 ZIP을 만들고 내용을 확인한 뒤 제보합니다.</p></section>
+<footer><a href="https://github.com/Bak2ya/IINA-Motion">공식 GitHub</a> · <a href="https://github.com/Bak2ya/IINA-Motion/blob/main/docs/TECHNICAL_OVERVIEW.ko.md">기술 문서</a> · <a href="https://github.com/Bak2ya/IINA-Motion/issues">문제 제보</a></footer>
+</article>
+<article id="en" lang="en" hidden>
+<header><h1>Install IINA-Motion</h1><p>Installer v0.5.1 · 2YA.v01 engine</p><small>Interpolate supported video up to 60fps in IINA on macOS.</small></header>
+<section><h2>Installation</h2><ol><li>Use an Apple Silicon Mac with internet access. The installer reuses compatible tools already present.</li><li>Extract the entire ZIP and quit IINA.</li><li>In Finder, double-click <code>Install-IINA-Motion.command</code> next to this guide.</li><li>If needed, the installer gets IINA or video tools through Homebrew. Follow the Terminal prompts for installation and authentication.</li><li>Approve installation or update in IINA. Open a supported video and check the sidebar for engine <strong>2YA.v01</strong> and 60fps interpolation.</li></ol></section>
+<section><h2>Can't open the installer?</h2><p>Gatekeeper may restrict downloaded files on first launch. This Installer has no Apple Developer ID signature or notarization.</p>
+<p>Download the ZIP and its <code>.sha256</code> file from the official <a href="https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.1">GitHub release</a>. In Terminal, go to the folder containing both files and run <code>shasum -a 256 -c IINA-Motion-v0.5.1_Mac-Installer.zip.sha256</code>. Check for <code>OK</code>.</p>
+<ol><li>After verifying the source and checksum, try opening the installer in Finder.</li><li>For an unidentified developer warning, go to System Settings → Privacy &amp; Security → Security and look for <strong>Open Anyway</strong> for that file.</li><li>If you choose to proceed, complete macOS authentication and confirm opening when prompted.</li></ol>
+<p>Labels vary by macOS version. If the option is absent, check that you tried the intended file and whether the Mac is managed. For an executable permission error, extract the complete official ZIP in a fresh folder using the built-in archive utility.</p>
+<p><strong>Stop if macOS detects malware, reports damage, or the checksum differs.</strong> <a href="https://support.apple.com/en-us/102445">Apple Support</a></p></section>
+<section><h2>Playback modes and support</h2><p>Normal balances preparation and resource use. High Performance uses more preparation resources for eligible FHD HEVC Main 10 SDR. Video outside the supported range or with insufficient preparation plays on the original track. A seek may occasionally need a second input.</p></section>
+<section><h2>Update, uninstall, and recover</h2><p>Run the main installer again to update. Open <code>Uninstall-IINA-Motion.command</code> to preview removal. To remove, run it with <code>--apply</code> in Terminal and follow its confirmation prompt. Settings and logs are kept by default.</p><p>To go back, quit IINA and use the previous official Installer to restore the matching engine and plugin. Export diagnostics from the IINA-Motion sidebar and review the ZIP before sharing it in an issue.</p></section>
+<footer><a href="https://github.com/Bak2ya/IINA-Motion">Official GitHub</a> · <a href="https://github.com/Bak2ya/IINA-Motion/blob/main/docs/TECHNICAL_OVERVIEW.md">Engineering case study</a> · <a href="https://github.com/Bak2ya/IINA-Motion/issues">Report a problem</a></footer>
+</article>
+</main>
+<script>
+for (const button of document.querySelectorAll('[data-lang]')) {
+  button.addEventListener('click', () => {
+    const language = button.dataset.lang;
+    document.documentElement.lang = language;
+    for (const page of document.querySelectorAll('article')) page.hidden = page.lang !== language;
+    for (const control of document.querySelectorAll('[data-lang]')) control.setAttribute('aria-pressed', String(control === button));
+  });
+}
+</script>
+</body>
+</html>

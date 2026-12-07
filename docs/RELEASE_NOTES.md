@@ -1,3 +1,9 @@
+# v0.5.1 · 2YA.v01
+
+한국어 기본 오프라인 설치 안내와 루트 설치·제거 명령을 제공합니다. 보간 엔진 2W.52와 플러그인 0.5.0을 함께 제공합니다.
+
+The offline guide and install and uninstall commands sit at the top of the extracted folder. The Installer includes engine 2W.52 and plugin 0.5.0.
+
 # IINA-Motion v0.5.0 — 2YA.v01
 
 **Second public beta / 두 번째 공개 베타**

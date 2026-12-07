@@ -2,7 +2,7 @@
 
 **Real-time motion interpolation for IINA on macOS.**
 
-`v0.5.0 · Beta` · `2YA.v01 engine` · `Apple Silicon` · `GPL-3.0-only`
+`v0.5.1 · Beta` · `2YA.v01 engine` · `Apple Silicon` · `GPL-3.0-only`
 
 [한국어](../README.md) | English
 
@@ -90,8 +90,8 @@ Dependencies: stock [IINA](https://iina.io/), Python 3.10+, FFmpeg, VapourSynth,
 
 ### Install or update
 
-1. Download the v0.5.0 Installer ZIP and its SHA-256 file from [GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases). Verify the checksum and extract the entire ZIP.
-2. Quit IINA and open `Install-IINA-Motion.command` from the extracted folder.
+1. Download the v0.5.1 Installer ZIP and its SHA-256 file from [GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases). Verify the checksum and extract the entire ZIP.
+2. Extract the ZIP and open `0_START_HERE.html` in the extracted folder. Quit IINA and open `Install-IINA-Motion.command` from the extracted folder.
 3. Approve the plugin installation/update in IINA. Open the IINA-Motion sidebar from the Plugins menu and confirm the engine displays **2YA.v01**.
 
 ### Everyday use

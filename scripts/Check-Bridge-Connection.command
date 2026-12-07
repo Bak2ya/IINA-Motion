@@ -7,10 +7,10 @@ HELPER="$ROOT/runtime/bridge_manager_2u.py"
 ENGINE="$ROOT/runtime/experiment2u_integrated.py"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 if [[ "${1:-}" == "--check" ]]; then
-    test -f "$DIR/bridge_manager_2u.py"
-    test -f "$DIR/experiment2u_integrated.py"
+    test -f "$DIR/../engine/bridge_manager_2u.py"
+    test -f "$DIR/../engine/experiment2u_integrated.py"
     command -v python3 >/dev/null
-    python3 - "$DIR/bridge_manager_2u.py" <<'PY'
+    python3 - "$DIR/../engine/bridge_manager_2u.py" <<'PY'
 import ast, pathlib, sys
 ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'))
 PY

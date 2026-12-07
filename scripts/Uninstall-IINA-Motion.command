@@ -12,7 +12,7 @@ for candidate in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/pytho
 done
 if [[ -n "$python" ]]; then
     status=0
-    "$python" -B "$DIR/motion_admin.py" "$mode" "$@" || status=$?
+    "$python" -B "$DIR/Resources/engine/motion_admin.py" "$mode" "$@" || status=$?
 else
     status=2
     printf '%s\n' '의존성 미충족 · Python 3.10 이상이 필요합니다.'

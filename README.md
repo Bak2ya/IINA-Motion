@@ -2,7 +2,7 @@
 
 **macOS용 IINA에서 실시간 프레임 보간을 제공하는 플러그인.**
 
-`v0.5.0 · 베타` · `2YA.v01 엔진` · `Apple Silicon` · `GPL-3.0-only`
+`v0.5.1 · 베타` · `2YA.v01 엔진` · `Apple Silicon` · `GPL-3.0-only`
 
 한국어 | [English](docs/README.en.md)
 
@@ -90,8 +90,8 @@
 
 ### 처음 설치하거나 업데이트할 때
 
-1. [GitHub 릴리스](https://github.com/Bak2ya/IINA-Motion/releases)에서 v0.5.0 Installer ZIP과 SHA-256 파일을 받습니다. 체크섬을 확인한 뒤 ZIP 전체를 압축 해제합니다.
-2. IINA를 종료한 뒤 압축을 푼 폴더에서 `Install-IINA-Motion.command`를 실행합니다.
+1. [GitHub 릴리스](https://github.com/Bak2ya/IINA-Motion/releases)에서 v0.5.1 Installer ZIP과 SHA-256 파일을 받습니다. 체크섬을 확인한 뒤 ZIP 전체를 압축 해제합니다.
+2. ZIP을 풀고 맨 위의 `0_START_HERE.html`을 엽니다. IINA를 종료한 뒤 압축을 푼 폴더에서 `Install-IINA-Motion.command`를 실행합니다.
 3. IINA에서 플러그인 설치/업데이트를 승인합니다. 플러그인 메뉴에서 IINA-Motion 사이드바를 열고 엔진 **2YA.v01**이 표시되는지 확인합니다.
 
 ### 일상적인 사용

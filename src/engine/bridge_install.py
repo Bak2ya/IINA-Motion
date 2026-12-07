@@ -28,17 +28,24 @@ RUNTIME_FILES = (
 )
 
 
+def plugin_files(source):
+    sibling = source.parent / "plugin"
+    return sibling if source.name == "engine" else source / "plugin"
+
+
 def check_package(source=SOURCE):
     for name in RUNTIME_FILES:
         ast.parse((source / name).read_bytes(), filename=name)
-    with ZipFile(source / PLUGIN_ARCHIVE) as plugin:
+    plugin_dir = plugin_files(source)
+    archive = plugin_dir / PLUGIN_ARCHIVE if source.name == 'engine' else source / PLUGIN_ARCHIVE
+    with ZipFile(archive) as plugin:
         expected = {'Info.json', 'main.js', 'sidebar.html', 'preferences.html'}
         if set(plugin.namelist()) != expected or plugin.testzip() is not None:
             raise ValueError('plugin_archive')
         if json.loads(plugin.read('Info.json'))['version'] != '0.5.0':
             raise ValueError('plugin_version')
         for name in expected:
-            if plugin.read(name) != (source / 'plugin' / name).read_bytes():
+            if plugin.read(name) != (plugin_dir / name).read_bytes():
                 raise ValueError('plugin_source_mismatch')
 
 
@@ -79,7 +86,7 @@ def install(source=SOURCE):
     receipt = {'schema':1,'revision':manager.REVISION,'engine_display_version':manager.ENGINE_DISPLAY_VERSION,
                'plugin_version':'0.5.0',
                'sha256':{name:sha256((source/name).read_bytes()).hexdigest() for name in RUNTIME_FILES},
-               'plugin_sha256':{name:sha256((source/'plugin'/name).read_bytes()).hexdigest()
+               'plugin_sha256':{name:sha256((plugin_files(source)/name).read_bytes()).hexdigest()
                                 for name in ('Info.json','main.js','preferences.html','sidebar.html')}}
     with maintenance():
         if manager.RUNTIME.exists() or manager.RUNTIME.is_symlink():

@@ -2,6 +2,11 @@
 
 [한국어 안내](README.md) · [English guide](docs/README.en.md) · [Engineering notes](docs/TECHNICAL_OVERVIEW.md)
 
+## v0.5.1 — Installer update / 설치 안내 개선
+
+- 한국어 기본 오프라인 안내와 설치·제거 진입점을 ZIP 루트에 배치했습니다.
+- The Installer now opens to an offline guide and the install and uninstall commands. The plugin remains 0.5.0 with engine 2YA.v01 (2W.52).
+
 ## [v0.5.0 — 2YA.v01](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.0)
 
 두 번째 공개 베타 / Second public beta. Internal build: 2W.52.
