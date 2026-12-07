@@ -1,61 +1,135 @@
-# IINA-Motion v0.5.0 · 2YA.v01
+# IINA-Motion
 
-[English](#english) · [한국어](#한국어)
+**Real-time motion interpolation for IINA on macOS.**
 
-## English
+`v0.5.0 · Public beta` · `2YA.v01 engine` · `Apple Silicon` · `GPL-3.0-only`
 
-IINA-Motion adds real-time motion interpolation with MVTools to IINA on macOS. This second public beta uses the **2YA.v01** engine and plugin **0.5.0**. Diagnostics also include the internal build revision. The existing **2W.30 public beta** remains available for recovery. [2W.30 public beta](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
+English | [한국어](README.ko.md)
 
-Normal Mode balances preparation cost with other apps running on the Mac. Both modes can feed supported 10-bit frames directly to the engine. High Performance uses additional memory and overlapping playback windows for eligible FHD HEVC Main 10 when the Mac has enough resources. Mode changes apply when interpolation next starts.
+[**Download Mac Installer**](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip) · [SHA-256](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip.sha256) · [Release](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.0) · [Previous beta (Golden Gate)](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
 
-### Compatibility
+![Conceptual illustration of original and interpolated frames](assets/docs-2ya/frames-en.png)
 
-- IINA starts the original video, then applies 60fps interpolation when the engine can supply it at the source resolution. Sources outside the supported pixel budget or format stay at their original resolution and frame rate.
-- The existing **2,073,600-pixel** limit applies to the standard SDR path with even dimensions, square pixels, one video track and embedded audio. It covers 8-bit 4:2:0 H.264 and HEVC. AV1 requires BT.709 limited-range SDR and verified constant timestamps. The engine also admits VP9 Profile 0 with no alpha, a BT.709 limited-range matrix and verified constant timestamps.
-- With normal memory pressure on the validated 48 GiB tier, the candidate can qualify BT.709 limited-range H.264 10-bit and HEVC Main 10 up to 1280×720, and 2560×1080 8-bit BT.709 limited-range H.264. High Performance also admits 1920×1080 HEVC Main 10 BT.709 limited-range SDR. These paths require verified constant timing at 30fps or lower. The output retains the input dimensions, bit depth and color signals. HDR, unqualified formats and video that the engine cannot supply safely continue on the original track.
-- On Main 10, an expensive scene or competing work can exhaust the prepared frames. Playback then uses the original video and audio. Both modes target 60fps. Supported variable-rate material follows measured timestamps. The engine returns to the original at the current position if display synchronization becomes unstable. Seeking can occasionally require a second input.
+*Illustration of the principle, not a screenshot or a measured playback demonstration.*
 
-In the tested Main 10 clips, peak raw frame data per job was about 316 MiB at 720p and 712 MiB at 1080p. The FHD High Performance path applies a 768 MiB raw limit and shares the existing 6 GiB working-set reservation budget. These are engine measurements and limits for the tested tier. Actual system memory use varies.
+## What it does
 
-Installation uses stock IINA and the external tools listed below. Apple M1-class with 16 GB unified memory is the development target for Normal Mode, and Apple silicon Pro-class with about 32 GB is the target for High Performance Mode. Below 48 GiB, the engine observes demand and uses the standard format path. The extended-format tier requires at least 48 GiB and normal memory pressure. The current format and performance checks use an M4 Pro with 48 GB and IINA 1.5.1. Official minimum or recommended Mac configurations and per-format requirements are still pending checks on the corresponding hardware.
+- **Up to 60fps motion interpolation:** MVTools estimates motion and generates intermediate frames rather than simply repeating them.
+- **Source resolution preserved:** no automatic downscaling to make interpolation easier.
+- **Original-first playback:** IINA plays the source while the engine prepares video; original audio and subtitles remain in use.
+- **Two performance modes:** choose everyday efficiency or additional resources for more demanding supported video.
+- **Safe fallback:** unsupported or unsustainable interpolation returns to original playback rather than forcing 60fps.
 
-### Install, use, and recover
+## How it works
 
-[Download the Mac Installer](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip) · [SHA-256](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip.sha256)
+![Original playback, background preparation, and safe fallback](assets/docs-2ya/flow-en.png)
 
-1. Verify the Installer ZIP against the included SHA-256 file supplied beside the ZIP. Extract the whole archive, quit IINA, and run `Install-IINA-Motion.command`.
-2. Approve the plug-in update in IINA. From the Plugins menu, open the IINA-Motion sidebar. Confirm that engine **2YA.v01** is available. Enable automatic interpolation or toggle with **Control + Shift + M**.
-3. To roll back, quit IINA and use the saved previous Installer to restore its matching engine and plugin. **v0.4.40 / 2W.30** is the public recovery point. `Uninstall-IINA-Motion.command` previews what can be moved into a recovery folder. For actual removal, run it with `--apply`, review the list, and enter `REMOVE`.
+Open a video in IINA as usual. The 2YA engine prepares an interpolated video track in the background and applies it when enough valid frames are ready. If supply or timing becomes unsafe, the original continues from the current playback position. The file itself is not rewritten.
 
-The installer uses existing Homebrew components when available, including Python 3.10+, FFmpeg, VapourSynth, FFMS2 and MVTools. Create the optional diagnostic ZIP from the IINA-Motion sidebar when reporting a problem. [IINA](https://iina.io/) · [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues)
+Curious about the architecture, experiments and why certain approaches failed? Read the [engineering case study](TECHNICAL_OVERVIEW.md) or [public changelog](CHANGELOG.md).
 
-Copyright (c) 2026 BAK2YA. The project code is licensed under GNU GPL version 3 only. [GPL 3.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+## Choose a mode
 
-## 한국어
+| | Normal (default) | High Performance |
+|---|---|---|
+| Best for | Everyday watching alongside other apps | Focused viewing of demanding supported video |
+| Goal | Resource efficiency and smooth playback | Greater sustainable throughput within safe limits |
+| Target output | 60fps | 60fps |
+| Additional support | Standard and eligible extended formats | Also eligible FHD HEVC Main 10 |
+| Resource cost | Efficient automatic allocation | Can require more memory and compute |
 
-IINA-Motion은 macOS용 IINA에서 MVTools로 영상의 중간 프레임을 생성합니다. 두 번째 공개 베타는 **엔진 2YA.v01 · 플러그인 0.5.0**입니다. 진단에 내부 실행 버전도 포함합니다. **2W.30 공개 베타**는 복구할 때 사용할 수 있습니다. [2W.30 공개 베타](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
+Both modes share validated efficiency improvements. Mode changes take effect the next time interpolation starts; High Performance does not make every clip faster or enable 4K/HDR.
 
-기본값인 일반 모드는 다른 앱과 함께 사용할 때 재생 품질과 시스템 부하의 균형을 맞춥니다. 두 모드 모두 조건을 통과한 10비트 영상의 임시 파일을 줄입니다. 고성능 모드는 충분한 여유가 있을 때 조건부 FHD HEVC Main 10에 더 큰 작업별 메모리와 겹치는 영상 구간을 사용합니다. 모드 변경은 다음 보간 시작부터 적용됩니다.
+## Video compatibility
 
-### 지원 범위
+**Support means eligibility for interpolation, not a guarantee of uninterrupted 60fps on every Mac or every clip.** Unsupported videos continue playing in IINA at their original rate and resolution.
 
-- 영상은 원본으로 시작합니다. 원본 해상도를 유지하며 안정적으로 공급할 수 있을 때 60fps를 적용합니다. 지원 범위를 벗어난 영상은 원본 해상도와 프레임률로 계속 재생합니다.
-- 기존 SDR 경로는 **프레임당 2,073,600픽셀**, 짝수 크기, 정사각 픽셀, 단일 영상 트랙과 내장 오디오 기준으로 8비트 4:2:0 H.264·HEVC를 지원합니다. AV1은 BT.709 제한 범위와 일정한 프레임 간격이 필요합니다. VP9은 알파가 없는 Profile 0, BT.709 제한 범위 매트릭스와 일정한 프레임 간격을 확인합니다.
-- 현재 검증한 48GiB 환경에서 메모리 압력이 정상일 때 BT.709 제한 범위의 1280×720 이하 H.264 10비트·HEVC Main 10과 2560×1080 8비트 H.264를 조건부로 처리합니다. 고성능에서는 1920×1080 HEVC Main 10 BT.709 제한 범위 SDR도 조건부로 처리합니다. 확장 형식은 검증된 30fps 이하의 일정한 프레임 간격이 필요합니다. 영상 크기·비트 심도·색 신호를 유지합니다. HDR, 범위 밖 입력과 공급이 불안정한 영상은 원본으로 재생합니다.
-- Main 10에서 장면 처리 비용이나 다른 작업의 부하로 준비된 프레임이 소진되면 원본 영상과 음성으로 이어집니다. 두 모드 모두 60fps를 목표로 합니다. 지원하는 가변 간격 입력은 실측 타임스탬프를 보존합니다. 화면 동기가 불안정하면 현재 위치에서 원본 트랙으로 복귀합니다. 간혹 탐색을 다시 입력해야 할 수 있습니다.
+| Input (SDR unless noted) | Size | Normal | High Performance |
+|---|---|:---:|:---:|
+| H.264 / HEVC, 8-bit 4:2:0 | Standard pixel budget | Standard | Standard |
+| AV1, 8-bit 4:2:0 | Standard pixel budget | Conditional | Conditional |
+| VP9 Profile 0, 8-bit 4:2:0 | Standard pixel budget | Conditional | Conditional |
+| H.264, 8-bit wide | 2560 × 1080 | Extended | Extended |
+| H.264, 10-bit | Up to 1280 × 720 | Extended | Extended |
+| HEVC Main 10 | Up to 1280 × 720 | Extended | Extended |
+| HEVC Main 10 | Exactly 1920 × 1080 | Original | Extended |
+| Other formats beyond the pixel budget (e.g. QHD, 4K) | — | Original | Original |
+| HDR (including HDR10 and HLG) | — | Original | Original |
 
-시험 영상에서 작업당 원시 프레임 데이터의 최대치는 720p 약 316MiB, 1080p 약 712MiB였습니다. FHD 고성능은 768MiB 원시 프레임 상계와 기존 6GiB 공통 작업 예산을 사용합니다. 실제 시스템 메모리 사용량은 영상과 환경에 따라 달라집니다.
+**Standard:** within the standard format rules. **Conditional:** additional codec/timing rules. **Extended:** also requires at least 48 GiB and normal memory pressure. **Original:** no interpolation for the listed input.
 
-설치에는 순정 IINA와 아래 외부 도구가 필요합니다. 일반 모드의 개발 목표는 Apple M1급·통합 메모리 16GB 이상, 고성능 모드는 Apple Silicon Pro급·32GB급 이상입니다. 48GiB 미만에서는 표준 형식 경로를 사용하고 자원 사용량을 관찰합니다. 확장 형식은 48GiB 이상이면서 메모리 압력이 정상일 때 적용됩니다. 현재 형식 및 성능 검증 환경은 M4 Pro·48GB와 IINA 1.5.1입니다. 공식 최소·권장 사양과 영상별 요구 사양은 해당 기기에서 직접 확인한 뒤 확정합니다.
+<details>
+<summary>Detailed format and timing conditions</summary>
 
-### 설치와 복구
+- Standard path: at most **2,073,600 pixels per frame**, even dimensions (both at least 64 pixels), square pixels, one video track, no rotation and embedded audio. A 1920 × 1080 frame fits this budget; it is a pixel budget, not a blanket width limit.
+- Fixed-rate inputs must be below 45fps; extended paths have the narrower limit below. Supported files must be 2 seconds to 12 hours long.
+- AV1: BT.709 limited-range SDR (matrix, primaries and transfer) and verified constant frame timing.
+- VP9: Profile 0, no alpha, BT.709 limited-range matrix, primaries/transfer either BT.709 or unspecified, and verified constant frame timing.
+- Extended formats: BT.709 limited-range SDR (matrix, primaries and transfer); verified constant frame timing at **30fps or lower**. The wide exception is 2560 × 1080 8-bit H.264; the FHD 10-bit exception is HEVC Main 10 in High Performance only. Actual format and resource checks still apply.
+- Supported variable-frame-rate material follows measured timestamps. Unsafe intervals are played as original video.
+- Output preserves source dimensions, bit depth and color signals for supported paths. This does not claim lossless re-encoding or artifact-free interpolation.
 
-[Mac Installer 다운로드](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip) · [SHA-256](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip.sha256)
+</details>
 
-1. Installer ZIP의 SHA-256을 대조하고 ZIP 전체를 풉니다. IINA를 종료한 뒤 `Install-IINA-Motion.command`를 엽니다.
-2. IINA에서 플러그인 업데이트를 확인하고 플러그인 메뉴에서 IINA-Motion 사이드바를 엽니다. 엔진 **2YA.v01** 사용 가능 상태를 확인한 뒤 자동 보간을 켜거나 **Control + Shift + M**을 사용합니다.
-3. 복구하려면 IINA를 종료하고 보관한 이전 Installer로 해당 엔진과 플러그인을 함께 복원합니다. 공개 복구 기준은 **v0.4.40 / 2W.30**입니다. `Uninstall-IINA-Motion.command`는 복구 폴더로 옮길 항목을 미리 보여 줍니다. 실제 제거는 `--apply`를 붙여 실행하고 목록을 확인한 후 `REMOVE`를 입력합니다.
+## Mac requirements
 
-설치 프로그램은 사용 가능한 Homebrew 구성요소를 재사용합니다. 필요한 구성요소는 Python 3.10 이상, FFmpeg, VapourSynth, FFMS2, MVTools입니다. 문제를 제보하는 경우 사이드바에서 선택적으로 상세 진단 ZIP을 만들 수 있습니다. [IINA](https://iina.io/) · [문제 제보](https://github.com/Bak2ya/IINA-Motion/issues)
+| Category | Current status |
+|---|---|
+| Tested environment | M4 Pro, 48 GB unified memory; IINA 1.5.1 |
+| Normal development target | Apple M1-class, 16 GB unified memory |
+| High Performance development target | Apple silicon Pro-class, about 32 GB unified memory |
+| Extended-format admission today | At least 48 GiB and normal memory pressure |
+| Below 48 GiB | Standard format path; resource demand observed |
+| Official minimum / recommended specs | Not yet established on the corresponding hardware |
 
-Copyright (c) 2026 BAK2YA. 자체 코드는 GNU GPL 3.0 버전만 적용됩니다. [GPL 3.0 전문](LICENSE) · [외부 구성요소 고지](THIRD_PARTY_NOTICES.md)
+The development targets are **not verified minimum requirements**. Actual resource use depends on the clip, other apps and the machine. A 32 GB Pro-class Mac does not automatically qualify for the current 48 GiB extended path.
+
+Dependencies: stock [IINA](https://iina.io/), Python 3.10+, FFmpeg, VapourSynth, FFMS2 and MVTools. The installer reuses available Homebrew components.
+
+## Install, use, and recover
+
+### Install or update
+
+1. Download the [Installer ZIP](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip) and its [SHA-256 file](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip.sha256). Verify the ZIP against the checksum, then extract the **entire archive**.
+2. Quit IINA and open `Install-IINA-Motion.command` from the extracted folder.
+3. Approve the plugin installation/update in IINA. Open the IINA-Motion sidebar from the Plugins menu and confirm the engine displays **2YA.v01**.
+
+### Everyday use
+
+| Action | What to do |
+|---|---|
+| Automatic interpolation | Enable automatic interpolation in the sidebar |
+| Toggle interpolation | **Control + Shift + M** (default shortcut) |
+| Change mode | Choose Normal or High Performance; applied at the next interpolation start |
+| Check output | Look at the current FPS and status in the sidebar |
+| Report a problem | Optionally export a diagnostic ZIP from the sidebar |
+
+### Roll back or remove
+
+- **Rollback:** quit IINA, then use a saved previous Installer to restore its matching engine and plugin. [Golden Gate v0.4.40](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40) remains the public recovery point.
+- **Uninstall:** `Uninstall-IINA-Motion.command` previews the recovery-folder move. For actual removal, run with `--apply`, review the list and enter `REMOVE`.
+
+## Known limitations
+
+| Situation | What to expect |
+|---|---|
+| Initial preparation or seek | Original playback while interpolation prepares |
+| Expensive Main 10 scenes / competing work | Prepared frames may run out; original playback resumes |
+| Display synchronization becomes unstable | Return to original at the current position |
+| Some seeks | A second input may be necessary |
+| HDR, QHD/4K outside the supported budget | Original playback; no forced downscale |
+| Adaptive output rate | Research only; both current modes target 60fps |
+| Motion estimation artifacts | Synthetic intermediate frames may contain visual errors, especially around occlusion and complex motion |
+
+This is a public beta, not a promise of universal format or hardware compatibility.
+
+## Development and feedback
+
+- [Technical overview & engineering case study](TECHNICAL_OVERVIEW.md) — architecture, measured trade-offs, experiments and open problems.
+- [Changelog](CHANGELOG.md) — changes between the two public betas.
+- [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues) — include the Mac model, memory, IINA/plugin version, video properties and steps to reproduce; share diagnostics only after reviewing them.
+- [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+2YA is the name of the project's orchestration, resource-management and video-delivery engine. Motion estimation uses MVTools via VapourSynth; the project does not claim authorship of those dependencies.
+
+Copyright (c) 2026 BAK2YA · GPL-3.0-only.

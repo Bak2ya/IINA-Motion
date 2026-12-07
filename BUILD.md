@@ -18,16 +18,24 @@ with ZipFile("IINA-Motion-2W.52.iinaplgz", "w", ZIP_DEFLATED) as archive:
 PY
 ```
 
-To build an Installer ZIP, regenerate its manifest from the distributed files and preserve the executable mode of the `.command` scripts.
+To build a new Installer ZIP from the current source tree, regenerate its manifest from the distributed files and preserve the executable mode of the `.command` scripts. Include the documentation and diagram assets together so the local guide retains working relative links.
 
 ```sh
 shasum -a 256 ./*.py ./*.command ./*.iinaplgz ./plugin/* \
-  ./README.md ./BUILD.md ./RELEASE_NOTES.md ./LICENSE ./THIRD_PARTY_NOTICES.md > SHA256SUMS
+  ./README.md ./README.ko.md ./BUILD.md ./RELEASE_NOTES.md \
+  ./CHANGELOG.md ./TECHNICAL_OVERVIEW.md ./TECHNICAL_OVERVIEW.ko.md \
+  ./LICENSE ./THIRD_PARTY_NOTICES.md ./assets/docs-2ya/* > SHA256SUMS
 ./Install-IINA-Motion.command --check
 zip -X ../IINA-Motion-2W.52_Mac-Installer.zip \
   ./*.py ./*.command ./*.iinaplgz ./plugin/* \
-  ./README.md ./BUILD.md ./RELEASE_NOTES.md ./LICENSE ./THIRD_PARTY_NOTICES.md ./SHA256SUMS
+  ./README.md ./README.ko.md ./BUILD.md ./RELEASE_NOTES.md \
+  ./CHANGELOG.md ./TECHNICAL_OVERVIEW.md ./TECHNICAL_OVERVIEW.ko.md \
+  ./LICENSE ./THIRD_PARTY_NOTICES.md ./assets/docs-2ya/* ./SHA256SUMS
 (cd .. && shasum -a 256 IINA-Motion-2W.52_Mac-Installer.zip > IINA-Motion-2W.52_Mac-Installer.zip.sha256)
 ```
 
-Use a fresh destination for the ZIP. With the dependencies installed, run `./Verify-Video-Engine.command` for the video engine check. See the [installation and removal instructions](README.md#install-use-and-recover) for the normal IINA setup. The external dependencies and their tested versions are listed in the [third-party notices](THIRD_PARTY_NOTICES.md).
+Use a fresh destination for the ZIP. The commands produce a new local build, not a byte-identical copy of a previously published release. Do not replace an existing public tag, Installer or release checksum with a locally regenerated archive. Documentation-only changes on the default branch do not require rebuilding the published Installer or changing the release tag.
+
+With the dependencies installed, run `./Verify-Video-Engine.command` for the video engine check. See the [installation and removal instructions](README.md#install-use-and-recover) for the normal IINA setup. The external dependencies and their tested versions are listed in the [third-party notices](THIRD_PARTY_NOTICES.md).
+
+For design and measurement background, read the [engineering case study](TECHNICAL_OVERVIEW.md) ([한국어](TECHNICAL_OVERVIEW.ko.md)).
