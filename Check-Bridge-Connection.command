@@ -22,7 +22,7 @@ if [[ -f "$HELPER" ]]; then echo '브리지 관리 파일: 있음'; else echo '�
 if [[ -f "$ENGINE" ]]; then echo '60fps 엔진 파일: 있음'; else echo '60fps 엔진 파일: 없음'; fi
 if [[ -f "$HELPER" && -f "$ENGINE" ]]; then
     echo '브리지 관리자 실제 상태 응답:'
-    python3 "$HELPER" status || echo '[주의] 상태 응답 실패. 파일 접근 권한 또는 Python 실행 환경을 확인하세요.'
+    python3 -B "$HELPER" diagnose || echo '[주의] 상태 응답 실패. 파일 접근 권한 또는 Python 실행 환경을 확인하세요.'
 else
     echo '[안내] Install-Bridge.command를 같은 폴더에서 실행하면 됩니다.'
 fi

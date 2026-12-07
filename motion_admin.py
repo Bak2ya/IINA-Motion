@@ -21,8 +21,8 @@ from bridge_runtime_preflight import BRIDGE_PATH, find_ffms_plugin
 
 PLUGIN_IDS = ('com.bak2ya.iina-motion-exp2e-playhead', 'com.bak2ya.iina-motion-interpolation')
 SESSION = re.compile(r'[0-9a-f]{24}')
-PLUGIN_VERSION = '0.4.37'
-REVISION = '2W.25'
+PLUGIN_VERSION = '0.5.0'
+REVISION = '2W.52'
 TOOLS = ('python3', 'ffmpeg', 'ffprobe', 'vspipe', 'vapoursynth')
 RECEIPT = 'install-receipt.json'
 
@@ -55,6 +55,29 @@ def process_alive(pid):
     except PermissionError:
         return True
     return True
+
+
+def remove_session_cursor(ready, cursor):
+    installation = Installation(Path.home())
+    session = ready.parent.name
+    if not SESSION.fullmatch(session):
+        return
+    folder = installation.bridge / 'sessions' / session
+    expected = installation.plugins / '.data' / PLUGIN_IDS[0] / ('motion-cursor-' + session + '.json')
+    if (ready == folder / 'ready.json' and cursor == expected and installation.owned(folder)
+            and installation.owned(cursor) and cursor.is_file()):
+        cursor.unlink(missing_ok=True)
+
+
+def worker_matches(pid, runtime, session):
+    command = subprocess.run(['/bin/ps', '-ww', '-p', str(pid), '-o', 'command='],
+                             capture_output=True, text=True, timeout=4)
+    if command.returncode == 1 and not command.stdout.strip():
+        return False
+    if command.returncode != 0:
+        raise RuntimeError('보조 프로세스 상태를 확인할 수 없습니다.')
+    return (str(runtime / 'experiment2u_integrated.py') in command.stdout and
+            '--bridge-ready-file ' + str(session / 'ready.json') + ' ' in command.stdout)
 
 
 class Installation:
@@ -106,7 +129,8 @@ class Installation:
         entry = load_json(current)
         if not SESSION.fullmatch(str(entry.get('session',''))) or type(entry.get('pid')) is not int or entry['pid'] <= 1:
             raise RuntimeError('현재 작업 상태 파일을 확인할 수 없습니다.')
-        return entry if process_alive(entry['pid']) else None
+        return entry if process_alive(entry['pid']) and worker_matches(
+            entry['pid'], self.runtime, self.bridge/'sessions'/entry['session']) else None
 
     def inventory(self):
         rows = []
@@ -187,7 +211,9 @@ class Installation:
             files=('Info.json','main.js','preferences.html','sidebar.html')
             if not all(self.owned(plugin/n) and (plugin/n).is_file() for n in ('Info.json','main.js')):
                 problems.append('손상된 설치 · 플러그인 파일')
-            if receipt and load_json(plugin/'Info.json').get('version')==receipt.get('plugin_version'):
+            if receipt and load_json(plugin/'Info.json').get('version') != receipt.get('plugin_version'):
+                problems.append('부분 설치 · 플러그인과 엔진 버전이 다릅니다. 설치기를 다시 실행해 업데이트를 완료하세요.')
+            elif receipt:
                 hashes=receipt.get('plugin_sha256')
                 if not isinstance(hashes,dict) or any(not self.owned(plugin/n) or not (plugin/n).is_file() or
                     sha256((plugin/n).read_bytes()).hexdigest()!=hashes.get(n) for n in files):

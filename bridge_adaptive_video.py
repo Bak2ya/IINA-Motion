@@ -1,6 +1,6 @@
 """Select genuine source-rate or interpolated video on one HLS time axis."""
 from collections import Counter, OrderedDict
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 import subprocess
 import tempfile
@@ -133,23 +133,27 @@ class AdaptiveVideo:
             # Keep source PTS on a fine clock. Quantizing to 29.97 fps can
             # round the last source packet past the following 60 fps IDR.
             filters = (f'trim=start={start:.6f}:end={end:.6f},'
-                       f'scale={engine.width}:-2:flags=fast_bilinear,format=yuv420p')
+                       +engine.video_filter)
             audit = getattr(engine, 'verify_cfr', False)
             trace = ['-v', 'info', '-debug_ts'] if audit else ['-v', 'error']
             if audit:
                 filters += ',showinfo=checksum=0'
+            if engine.motion_color_filter:
+                filters+=','+engine.motion_color_filter
             command = [
                 engine.ffmpeg, '-hide_banner', '-nostdin', '-nostats', *trace, '-y',
                 '-ss', str(start), '-copyts', '-start_at_zero', '-i', str(engine.source),
                 '-map', '0:v:0', '-an', '-vf', filters,
                 '-fps_mode', 'passthrough', '-enc_time_base', '1:90000',
                 '-c:v', 'libx264', '-level:v', '4.2', '-preset', 'ultrafast',
-                '-tune', 'zerolatency', '-crf', '25', '-g', '120', '-keyint_min', '120', '-sc_threshold', '0',
+                '-tune', 'zerolatency', '-crf', '25', *engine.motion_color_args,
+                '-g', '120', '-keyint_min', '120', '-sc_threshold', '0',
                 '-mpegts_flags', '+initial_discontinuity', '-muxdelay', '0', '-muxpreload', '0',
                 '-f', 'mpegts', str(part),
             ]
             log = Path(tmp) / 'ffmpeg.log'
-            engine.run(command, log, timeout=8)
+            with (engine.video_claim('hls_source') if getattr(engine, 'resources', None) else nullcontext()):
+                engine.run(command, log, timeout=8)
             if audit:
                 try:
                     decoded_clock(log, require_packets=True, min_frames=1)

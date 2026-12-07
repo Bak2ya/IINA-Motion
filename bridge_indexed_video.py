@@ -5,6 +5,7 @@ are fixed at open time. Encoding is lazy and storage does not scale with the
 virtual file length. The original, audio and subtitles are handled by IINA.
 """
 from collections import Counter, OrderedDict
+from contextlib import closing, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import errno
 import os
@@ -19,7 +20,9 @@ from threading import BoundedSemaphore, Lock, Thread
 import time
 
 from bridge_video_windows import read_cursor, write_json
-from experiment2d_r3 import SegmentRequestCancelled
+from experiment2d_r3 import PerformanceLimit, SegmentRequestCancelled
+from motion_admin import remove_session_cursor
+from resource_budget import ResourceBusy
 from frame_timeline import TIMELINE_REASONS, TimelineError
 
 EBML = 0x1A45DFA3
@@ -173,6 +176,7 @@ def header(preamble,tracks,duration,count,slot=SLOT):
 class Projection:
     def __init__(self,engine,token,metrics,max_cache=48*1024*1024):
         self.engine=engine
+        self.resources=getattr(engine, 'resources', None)
         self.token=token
         self.path=f'/c/{token}/motion.mkv'
         self.metrics=metrics
@@ -196,7 +200,8 @@ class Projection:
             raise UnavailablePiece('storage_low')
         duration=min(STEP,self.engine.duration-index*STEP)
         frames=round(duration*60)
-        with open_segment(self.engine,index) as source:
+        with open_segment(self.engine,index) as source, (
+                self.engine.video_claim('indexed_mux') if self.resources else nullcontext()):
             result=remux_piece(self.engine.ffmpeg,source,index,frames)
         data=result[3]
         if len(data)>SLOT-9:
@@ -212,6 +217,8 @@ class Projection:
             _,old=self.cached.popitem(last=False)
             self.total-=len(old)
         self.metrics('cache',size=self.total)
+        if self.resources:
+            self.resources.record_cache(self.total)
 
     def slot(self,index,cancelled=lambda: False,*,prefetch=False):
         piece_lock=self.piece_locks[index]
@@ -238,9 +245,16 @@ class Projection:
                     _,_,codec,data=self.create(index)
                 if codec!=self.codec:
                     raise UnavailablePiece('codec_change')
+            except ResourceBusy as error:
+                self.metrics('resource_deferrals',piece=index)
+                raise UnavailablePiece(str(error)) from error
             except SegmentRequestCancelled as error:
                 self.metrics('encode_cancelled',piece=index)
                 raise ReadCancelled() from error
+            except PerformanceLimit as error:
+                with self.lock:
+                    self.unavailable[index]=str(error)
+                raise UnavailablePiece(str(error)) from error
             except (TimelineError, UnavailablePiece) as error:
                 reason=str(error)
                 if reason not in TIMELINE_REASONS | {'storage_low','slot_capacity','codec_change'}:
@@ -313,21 +327,28 @@ class Projection:
             data=self.slot(index,cancelled)
             from_start=inner==0
             void=identifier(0xEC)+ebml_size(SLOT-len(data)-9,8)
-            while inner<SLOT and offset<end and not self.closed:
-                step=min(CHUNK,end-offset,SLOT-inner)
-                if inner<len(data):
-                    piece=data[inner:inner+step]
-                elif inner<len(data)+len(void):
-                    start=inner-len(data)
-                    piece=void[start:start+step]
-                else:
-                    piece=bytes(step)
-                offset+=len(piece)
-                inner+=len(piece)
-                yield piece
-                if from_start and inner>=len(data):
-                    self.supplied(index,epoch)
-                    from_start=False
+            # Hold the read reference through response completion; eviction
+            # can remove the cache's reference while this generator still owns it.
+            with (self.resources.claim('indexed_read', len(data)) if self.resources else nullcontext()):
+                yield from self.send_slot(data, void, offset, end, inner, index, epoch, from_start)
+            offset += min(SLOT-inner, end-offset)
+
+    def send_slot(self,data,void,offset,end,inner,index,epoch,from_start):
+        while inner<SLOT and offset<end and not self.closed:
+            step=min(CHUNK,end-offset,SLOT-inner)
+            if inner<len(data):
+                piece=data[inner:inner+step]
+            elif inner<len(data)+len(void):
+                start=inner-len(data)
+                piece=void[start:start+step]
+            else:
+                piece=bytes(step)
+            offset+=len(piece)
+            inner+=len(piece)
+            yield piece
+            if from_start and inner>=len(data):
+                self.supplied(index,epoch)
+                from_start=False
 
 
 class RangeHandler(BaseHTTPRequestHandler):
@@ -370,8 +391,9 @@ class RangeHandler(BaseHTTPRequestHandler):
             self.end_headers()
             if body:
                 requested_epoch=projection.epoch
-                for piece in projection.chunks(first,last+1,self.client_gone,requested_epoch):
-                    self.wfile.write(piece)
+                with closing(projection.chunks(first,last+1,self.client_gone,requested_epoch)) as pieces:
+                    for piece in pieces:
+                        self.wfile.write(piece)
         except ReadCancelled:
             projection.metrics('request_cancelled')
         except UnavailablePiece:
@@ -507,17 +529,28 @@ def serve_indexed(engine,ready_path,stop_path,cursor_path,max_wall,position,dura
                                    'source_duration_s':duration,
                                    'url':f'http://127.0.0.1:{server.server_port}'+projection.path})
             last_contact=time.monotonic()
+            contacted=False
             while not stopped() and time.monotonic()-started<max_wall:
                 cursor=read_cursor(cursor_path,engine.duration)
                 last_read[0]=cursor
                 if cursor is not None:
+                    contacted=True
                     last_contact=time.monotonic()
                     current_index=int(cursor['position']/STEP)
                     projection.generation(cursor['epoch'])
-                if time.monotonic()-last_contact>18:
+                if time.monotonic()-last_contact>(18 if contacted else 45):
                     record('contact_timeout')
                     break
-                write_json(status_path,projection.status(current_index,snapshot()))
+                status = projection.status(current_index,snapshot())
+                if projection.resources and cursor is not None and cursor.get('active'):
+                    edge = current_index
+                    sent = set(status['sent'])
+                    while edge in sent:
+                        edge += 1
+                    projection.resources.record_runway(edge*STEP-cursor['position'])
+                if projection.resources:
+                    status['resource_budget'] = projection.resources.snapshot()
+                write_json(status_path,status)
                 time.sleep(.09)
         finally:
             closed=True
@@ -529,6 +562,10 @@ def serve_indexed(engine,ready_path,stop_path,cursor_path,max_wall,position,dura
             warmer.join()
             cursor=read_cursor(cursor_path,engine.duration) or last_read[0]
             result_state='finished' if cursor and cursor.get('completed') is True else 'stopped'
-            write_json(result_path,{'state':result_state,'count':snapshot()})
-            cursor_path.unlink(missing_ok=True)
+            if projection.resources:
+                projection.cached.clear()
+                projection.resources.record_cache(0)
+            write_json(result_path,{'state':result_state,'count':snapshot(),
+                         'resource_budget':projection.resources.snapshot() if projection.resources else {}})
+            remove_session_cursor(ready_path, cursor_path)
             status_path.unlink(missing_ok=True)

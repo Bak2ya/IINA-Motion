@@ -13,6 +13,10 @@ import shutil
 import time
 
 from frame_timeline import TimelineError
+from contextlib import nullcontext
+from experiment2d_r3 import PerformanceLimit, SegmentRequestCancelled
+from motion_admin import remove_session_cursor
+from resource_budget import ResourceBusy
 
 WINDOW_SEGMENTS = 8
 MIN_SEGMENTS = 3
@@ -118,7 +122,9 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
     serial = 0
     epoch = None
     parts = {}
-    consume_rate = .40
+    fixed = getattr(engine, "fixed_plan", False)
+    anchor = None
+    consume_rate = 1.4 if fixed else .40
     fragment_bytes = 0
     stable_position = previous_position = previous_speed = None
     last_failure = None
@@ -126,9 +132,11 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                             'version':'2W.4','duration_s':duration})
     def record(kind):
         events.append([kind,round((time.monotonic()-began)*1000)])
+    resources = getattr(engine, 'resources', None)
     def publish(state, error=None):
         write_json(status_path, {'state':state,'window':entry,'error':error,'counts':dict(counts),
-                                 'timing_clock_ms':clock_ms,'events':list(events)})
+                                 'timing_clock_ms':clock_ms,'events':list(events),
+                                 'resource_budget':resources.snapshot() if resources else {}})
     def held(cursor):
         return cursor['seeking'] or smooth and (cursor['paused'] or cursor.get('defer'))
     publish('preparing')
@@ -150,6 +158,7 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                     counts['retargets'] += 1
                     counts['abandoned_segments'] += len(parts)
                 epoch = cursor['epoch']
+                anchor = None
                 parts.clear()
                 stable_position = previous_position = previous_speed = None
                 entry = None
@@ -164,6 +173,8 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
             position = cursor['position']
             speed = cursor['speed']
             remaining = cursor['until'] - position
+            if resources:
+                resources.record_runway(remaining)
             if (remaining <= 0 or cursor['paused'] or speed != previous_speed or
                     previous_position is not None and position < previous_position - .25):
                 stable_position = None
@@ -178,7 +189,7 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                 continue
             # Start the next bounded clip early enough to finish it before its
             # predecessor expires. Do not render unrelated stretches of media.
-            if remaining > max(4.5, capacity*consume_rate*speed+2):
+            if not fixed and remaining > max(4.5, capacity*consume_rate*speed+2):
                 time.sleep(.10)
                 continue
             estimate = 0 if cursor['paused'] else min(6, MIN_SEGMENTS*consume_rate*speed)
@@ -186,6 +197,16 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
             if cursor['until'] > position:
                 target = max(target, cursor['until']-4)
             first = min(engine.count-1, int(target // step))
+            if fixed:
+                capacity = MIN_SEGMENTS if cursor['paused'] else 6
+                overlap = entry and position < entry['until_s'] - .8
+                if anchor is None or position >= (anchor + capacity) * step - .8:
+                    if overlap:
+                        anchor = max(0, round(entry['until_s'] / step) - 1)
+                    else:
+                        lead = 0 if cursor['paused'] else max(10, capacity * consume_rate + 1) * speed
+                        anchor = min(max(0, engine.count - capacity), int((position + lead) // step))
+                first = anchor
             end = min(engine.count, first+capacity)
             if last_failure == (epoch, first):
                 time.sleep(.10)
@@ -196,12 +217,18 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
             parts = {index:path for index,path in parts.items()
                      if first <= index < end and path.is_file()}
             index = next((i for i in range(first,end) if i not in parts), None)
+            def superseded():
+                current = read_cursor(cursor_path, duration)
+                return (stop_path.is_file() or current is None or
+                        current['epoch'] != epoch or held(current))
+            request = engine.segment_request if resources and resources.enforced else lambda _: nullcontext()
             try:
                 if index is not None:
                     started = time.monotonic()
                     hits_before = getattr(engine, 'cache_hits', 0)
                     record('prepare_begin')
-                    fragment = engine.process_segment(index,'native_window')
+                    with request(superseded):
+                        fragment = engine.process_segment(index,'native_window')
                     record('prepare_return')
                     current = read_cursor(cursor_path, duration)
                     if current is None or current['epoch'] != epoch or held(current) or stop_path.is_file():
@@ -217,6 +244,9 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                     counts['motion_segments'] += 1
                 files, byte_limited = contiguous_parts(parts, first, end)
                 count = len(files)
+                deadline = entry and remaining <= max(1.5, consume_rate * speed + .5)
+                if fixed and count < end-first and not byte_limited and not deadline:
+                    continue
                 if count < MIN_SEGMENTS or (count < end-first and
                         not byte_limited and position + max(2, consume_rate*speed*2) < first*step):
                     if byte_limited and count < MIN_SEGMENTS:
@@ -229,12 +259,14 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                         remaining > max(3.5, (2.6 + 2*consume_rate)*speed)):
                     continue
                 until = min(duration,(first+count)*step)
-                if entry and until < entry['until_s'] + 3*step:
-                    time.sleep(.1)
-                    continue
+                if entry and until < entry['until_s'] + (step if fixed else 3*step):
+                    if not (fixed and until == duration and until > entry['until_s']):
+                        time.sleep(.10)
+                        continue
                 serial += 1
                 record('assemble_begin')
-                published = assemble(engine,folder,serial,files,first*step,until)
+                with request(superseded), (engine.video_claim('window_mux') if resources else nullcontext()):
+                    published = assemble(engine,folder,serial,files,first*step,until)
                 record('assemble_return')
                 current = read_cursor(cursor_path,duration)
                 if current is None or current['epoch'] != epoch or held(current) or stop_path.is_file():
@@ -242,6 +274,7 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                     published.unlink(missing_ok=True)
                     continue
                 entry = {'serial':serial,'epoch':epoch,'from_s':first*step,'until_s':until}
+                anchor = None
                 counts['windows_ready'] += 1
                 counts['extended_windows'] += count > WINDOW_SEGMENTS
                 counts['peak_window_bytes'] = max(counts['peak_window_bytes'], published.stat().st_size)
@@ -253,15 +286,43 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                 for old in folder.glob('window-*.mkv'):
                     if int(old.stem.rsplit('-',1)[1]) < serial-2:
                         old.unlink(missing_ok=True)
+            except SegmentRequestCancelled:
+                counts['cancelled_work'] += 1
+                continue
+            except ResourceBusy:
+                counts['resource_deferrals'] += 1
+                time.sleep(.10)
+                continue
             except (TimelineError, RuntimeError, OSError, KeyError, ValueError) as error:
                 if stop_path.is_file() or engine.stop.is_set():
                     break
                 last_failure = epoch, first
                 counts['failures'] += 1
-                code = str(error) if isinstance(error, TimelineError) or str(error) in (
+                code = str(error) if isinstance(error, (TimelineError, PerformanceLimit)) or str(error) in (
                     'window_resource_limit','window_clock_mismatch') else 'window_generation_failed'
                 final_error = code
-                publish('unavailable',code)
+                # A future fragment can fail cadence verification while the
+                # active or already rendered prefix is still safe.
+                if fixed and isinstance(error, TimelineError) and entry and index is not None:
+                    safe_files, _ = contiguous_parts(parts, first, index)
+                    safe_until = min(duration, (first + len(safe_files)) * step)
+                    if len(safe_files) >= MIN_SEGMENTS and safe_until > entry['until_s']:
+                        serial += 1
+                        try:
+                            with request(superseded), engine.video_claim('window_mux'):
+                                assembled = assemble(engine, folder, serial, safe_files, first*step, safe_until)
+                            if superseded():
+                                assembled.unlink(missing_ok=True)
+                                continue
+                            entry = {'serial':serial, 'epoch':epoch, 'from_s':first*step, 'until_s':safe_until}
+                            counts['windows_ready'] += 1
+                            counts['safe_prefix_windows'] += 1
+                        except (SegmentRequestCancelled, RuntimeError, OSError, ValueError):
+                            pass
+                    counts['retained_safe_windows'] += 1
+                    publish('ready', code)
+                else:
+                    publish('unavailable', code)
                 # A hard failure should not create a retry loop during playback.
                 while not (stop_path.is_file() or engine.stop.is_set()):
                     current = read_cursor(cursor_path,duration)
@@ -269,7 +330,7 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                         break
                     time.sleep(.15)
     finally:
-        cursor_path.unlink(missing_ok=True)
+        remove_session_cursor(ready_path, cursor_path)
         for path in folder.glob('window-*.mkv'):
             path.unlink(missing_ok=True)
         entry = None

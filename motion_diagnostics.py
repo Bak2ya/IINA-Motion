@@ -20,7 +20,7 @@ from motion_admin import dependencies, load_json
 from frame_timeline import PTS_COUNTS, TIMELINE_REASONS
 
 MEDIA_CODECS = {'h264','hevc','av1','vp8','vp9','mpeg4','mpeg2video','prores','theora','vc1','mjpeg','other'}
-MEDIA_REASONS = {'unsupported_fps','unsupported_codec','unsupported_tracks','unsupported_pixel_format',
+MEDIA_REASONS = {'unsupported_fps','unsupported_codec','unsupported_tracks','unsupported_pixel_format','unsupported_hdr','unsupported_performance',
                  'unsupported_resolution','unsupported_cadence','unsupported_duration','unsupported_position',
                  'missing_audio','audio_selection_unavailable','backend_error'} | TIMELINE_REASONS
 PLUG_PHASES = {'checking','idle','preparing','playing','restoring','engine_preparing','source_analyzing','first_av','switching','failed','unsupported','in_use','source_rate','finished'}
@@ -28,9 +28,10 @@ PLAYER_ERRORS = {'bridge_not_installed','bridge_response_invalid','bridge_versio
                  'load_timeout','player_closed','audio_selection_changed','source_file_unavailable',
                  'subtitle_unavailable','cancelled','other_media_loaded','startup_target_moved','stream_load_failed',
                  'window_generation_failed','window_resource_limit','window_clock_mismatch',
-                 'engine_disconnected','engine_unavailable','switch_failed','cache_wait','backend_error'} | MEDIA_REASONS
+                 'engine_disconnected','engine_unavailable','switch_failed','cache_wait','display_sync_unstable',
+                 'backend_error'} | MEDIA_REASONS
 NATIVE_FALLBACKS = {'completed','manual','track_changed','media_changed','seek','runway_end',
-                    'engine_disconnected','engine_unavailable','switch_failed','cache_wait',
+                    'engine_disconnected','engine_unavailable','switch_failed','cache_wait','display_sync_unstable',
                     'indexed_tail','indexed_unsafe_gap','indexed_starvation','indexed_seek_timeout',
                     'indexed_video_changed'}
 ERROR_STAGES = {'preflight_executables','preflight_plugin_path','preflight_synthetic_input','preflight_vspipe',
@@ -38,7 +39,7 @@ ERROR_STAGES = {'preflight_executables','preflight_plugin_path','preflight_synth
                 'startup','runtime','bridge_runtime_preflight','backend_initialization','first_video_segment',
                 'process_launch','checking_source','source_analyzed','audio_prepared','video_prepared',
                 'hls_prepared','first_video_segment_failed','video_segment_failed','bridge_ready'}
-VERSION = re.compile(r'(?:[0-9]{1,3}(?:\.[0-9]{1,4}){0,3}|2W\.[0-9]{1,3})')
+VERSION = re.compile(r'(?:[0-9]{1,3}(?:\.[0-9]{1,4}){0,3}|2W\.[0-9]{1,3}|2YA\.v[0-9]{2})')
 READY_URL = re.compile(r'http://127\.0\.0\.1:(\d{1,5})/s/([0-9a-f]{32})/master\.m3u8')
 SENSITIVE = re.compile(r'https?://|smb://|file://|/(?:Users|Volumes|private|tmp|home)/|[a-f0-9]{24,}',re.I)
 VIDEO_FIELDS = ('mvtools_indices_count','fast_seek_encodes','total_encodes','failed_count','re_encodes',
@@ -59,6 +60,14 @@ OUTPUT_MODES = {
 }
 CADENCE_FIELDS = ('avg_fps','reference_fps','measured_fps','windows','intervals',
                   'min_interval_ms','median_interval_ms','max_interval_ms')
+VIDEO_FORMAT_VALUES = {
+    'pixel_format': {'yuv420p','yuvj420p','yuv420p10','yuv420p10le','yuv422p','yuv422p10','yuv422p10le',
+                     'yuv444p','yuv444p10','yuv444p10le','p010','p010le','nv12'},
+    'matrix': {'bt709','bt.709','bt601','bt.601','bt2020nc','bt.2020-ncl','smpte170m','bt470bg'},
+    'primaries': {'bt709','bt.709','bt2020','bt.2020','smpte170m','bt470bg','display-p3'},
+    'transfer': {'bt709','bt.1886','smpte2084','pq','arib-std-b67','hlg','smpte170m','srgb'},
+    'range': {'tv','pc','limited','full'},
+}
 REPORT_STAGES = {'input','collect','serialize','privacy','destination','write','verify','response',
                  'fallback_write','fallback_verify','reveal','export'}
 REPORT_CODES = {'invalid_session','invalid_report_data','report_collect_failed','report_serialize_failed',
@@ -130,13 +139,22 @@ def output_timeline(rows):
     return result
 
 
+def video_format_fields(data):
+    data=mapping(data)
+    result={**numeric_fields(data,('width','height','bit_depth')),
+            **{k: v for k, opts in VIDEO_FORMAT_VALUES.items() if (v:=enum(data.get(k),opts))}}
+    if 'bit_depth' not in result and (pixels:=result.get('pixel_format')):
+        result['bit_depth']=10 if '10' in pixels else 8
+    return result
+
+
 def media_fields(data):
     data = mapping(data)
     raw_cadence = mapping(data.get('cadence'))
     cadence = numeric_fields(raw_cadence, CADENCE_FIELDS)
     if status := enum(raw_cadence.get('status'), {'constant','variable','unverified'}):
         cadence['status'] = status
-    return {**numeric_fields(data,('fps','width','height')),
+    return {**numeric_fields(data,('fps',)),**video_format_fields(data),
             'cadence':cadence,
             'timeline':enum(data.get('timeline'),{'cfr','pts'}),
             'adaptive_eligible':data.get('adaptive_eligible') if type(data.get('adaptive_eligible')) is bool else None,
@@ -286,7 +304,7 @@ def timing_events(rows, choices):
     return output
 
 
-def report_document(client, media, engine, dependency_state, revision, protocol, failure, failure_codes):
+def report_document(client, media, engine, dependency_state, revision, protocol, failure, failure_codes, engine_display_version=None):
     client=mapping(client)
     engine=mapping(engine)
     rows=seek_rows(client.get('seeks'))
@@ -297,9 +315,9 @@ def report_document(client, media, engine, dependency_state, revision, protocol,
     phases=client.get('phases')
     phases=phases[-30:] if isinstance(phases,list) else []
     media=media_fields(media or client.get('media'))
-    timeline_error=enum(client.get('error'),TIMELINE_REASONS)
-    if timeline_error and client.get('phase')=='unsupported':
-        media.update(supported=False,reason=timeline_error)
+    playback_reason=enum(client.get('error'),MEDIA_REASONS)
+    if playback_reason and client.get('phase')=='unsupported':
+        media.update(supported=False,reason=playback_reason)
     if client.get('phase')=='finished':
         failure={}
     error_stage=enum(failure.get('stage'),ERROR_STAGES)
@@ -312,9 +330,19 @@ def report_document(client, media, engine, dependency_state, revision, protocol,
     supply=enum(client.get('video_supply'),{'indexed_matroska','original'})
     supply=supply if native.get('video_supply')=='indexed_matroska' else None
     indexed=mapping(engine.get('indexed_track'))
+    resources=mapping(engine.get('resource_budget'))
+    routes=('raw_10bit','cfr_raw','cfr_ffv1','cfr_10bit','pts','duplicate','window_mux','indexed_mux','indexed_read','hls_source')
+    resource_counts=tuple(
+        route+suffix for route in routes for suffix in ('','_deferred','_would_defer')
+    )+('cfr_raw_candidate','cfr_high_raw','cfr_high_raw_denied','cfr_extra_raw','cfr_extra_raw_denied')
+    performance=enum(client.get('performance_mode'),{'normal','high'})
+    active_performance=enum(client.get('active_performance_mode'),{'normal','high'})
     return {
         'schema':1,'IINA':iina_version(),'plugin':version(client.get('version')),
-        'bridge_revision':version(revision),'bridge_protocol':version(protocol),
+        **({'performance_mode':performance} if performance else {}),
+        **({'active_performance_mode':active_performance} if active_performance else {}),
+        'bridge_revision':version(revision),'engine_display_version':version(engine_display_version),
+        'bridge_protocol':version(protocol),
         'macOS':version(platform.mac_ver()[0]),'architecture':enum(platform.machine(),{'arm64','x86_64'}),
         'dependency_presence':{k:dependency_state.get(k) is True for k in
                                ('python3','ffmpeg','ffprobe','vspipe','vapoursynth','ffms2','mvtools')},
@@ -322,7 +350,8 @@ def report_document(client, media, engine, dependency_state, revision, protocol,
         'recent_phases':[p for x in phases if (p:=enum(x,PLUG_PHASES)) is not None],
         'latest_failure':{'code':enum(failure.get('code'),failure_codes),
                           'plugin_error':enum(client.get('error'),PLAYER_ERRORS),'stage':error_stage},
-        'player_snapshot':{**metrics,'scope':enum(client.get('player_scope'), {'original','motion'})},
+        'player_snapshot':{**metrics,'scope':enum(client.get('player_scope'), {'original','motion'}),
+                           'video_format':video_format_fields(player.get('video_format'))},
         'output_timeline':output_timeline(client.get('output_timeline')),
         'report_export_error':report_error_fields(client.get('report_error')),
         'seek_events':rows,'seek_groups':seek_groups(rows),
@@ -357,6 +386,7 @@ def report_document(client, media, engine, dependency_state, revision, protocol,
             'selected_path':enum(native.get('selected_path'), {'original','motion_video_track','transition'}),
             'worker':numeric_fields(worker,('retargets','abandoned_segments','superseded_results',
                 'motion_segments','windows_ready','failures','extended_windows','reused_segments',
+                'retained_safe_windows','safe_prefix_windows',
                 'peak_window_bytes','longest_window_ms')),
             'timing_scope':'mpv events and estimates' if native else None,
             'recent_events_ms':{
@@ -374,6 +404,14 @@ def report_document(client, media, engine, dependency_state, revision, protocol,
                 'timeline_missing_coverage','render_error','storage_low','slot_capacity','codec_change',
                 'contact_timeout','peak_cache_bytes')),
         }} if indexed else {}),
+        **({'resource_budget':{
+            'mode':enum(resources.get('mode'),{'observe','enforced'}),
+            'performance_mode':enum(resources.get('performance_mode'),{'normal','high'}),
+            **{key:value for key in ('estimated_active_bytes','estimated_peak_bytes','estimated_limit_bytes',
+                'raw_payload_peak_bytes','indexed_cache_bytes','indexed_cache_peak_bytes','runway_ms',
+                'ffv1_intermediate_bytes','raw_limit_bytes') if (value:=number(resources.get(key),0,2**53-1)) is not None},
+            'counts':numeric_fields(resources.get('counts'),resource_counts),
+        }} if resources else {}),
         'engine':project_engine(engine),
     }
 

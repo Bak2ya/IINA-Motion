@@ -1,20 +1,5 @@
 #!/usr/bin/env python3
-"""IINA-Motion 2U: two-second video segments with work-conserving, seek-priority encoder slots; 4s continuous AAC.
-
-The default shared policy restores the proven 2M two-slot baseline. Optional
-adjacent prewarm starts only after the seek target has been prepared. All paths use only
-real MVTools, do not block normal HTTP and do not modify IINA global settings.
-
-Video segment duration is local to this experiment's Python process; it is
-NEVER written into the user's mpv/IINA preferences. --video-segment-seconds=4
-provides an A/B fallback to the already-tested 2L video layout.
-
-Real playback: all generated video segments are genuine MVTools, no duplicate
-frames and no HTTP 503 request-gating. An UPDATED IINA probe sets file-local
-mpv cache options before loading the test stream. Stop the experiment safely
-if playhead telemetry is absent or speculative GET requests run far beyond playhead.
-The 2I.4 permission-enabled single-file probe passed. HLS effectiveness is still unverified.
-"""
+"""IINA-Motion interpolation worker and local playback service."""
 from __future__ import annotations
 import argparse
 from collections import Counter, deque
@@ -43,13 +28,14 @@ from bridge_long_audio import LongAudio
 from bridge_adaptive_video import AdaptiveVideo
 from bridge_video_windows import serve_windows
 from bridge_indexed_video import serve_indexed
-from source_cadence import verified_cadence
+from source_cadence import probe_video_tail, verified_cadence
+from resource_budget import ResourceBudget, VALIDATED_FHD10_LIMIT
 from frame_timeline import PTS_COUNTS, TIMELINE_REASONS, TimelineError
 from motion_diagnostics import MEDIA_REASONS, media_fields, numeric_fields, VIDEO_FIELDS
 from experiment2e_playhead import Handler2E
 from experiment2h_request_gate import AdaptiveEngine, AdaptiveTelemetry, AdaptiveTelemetryWithPrewarm
 from experiment2d_r33 import SinglePassAudio
-from experiment2d_r3 import analyze, check_stream, choose, ffms_env, found, get_stream_start, make_master
+from experiment2d_r3 import analyze, check_stream, ffms_env, found, get_stream_start, make_master
 
 import experiment2d_r3 as _video_engine_module
 from bisect import bisect_right
@@ -882,6 +868,8 @@ class CacheHandler(Handler2E):
                      'audio':self.server.audio_manager.snapshot(),
                      'playback_diagnostics':self.server.telemetry.diagnostics_snapshot(),
                      'work_timing':engine.work_timing_snapshot()}
+            if resources := getattr(engine, 'resources', None):
+                payload['resource_budget']=resources.snapshot()
             if getattr(engine,'adaptive_video',None):
                 payload['adaptive']=engine.adaptive_video.snapshot()
             return self.respond(json.dumps(payload,allow_nan=False).encode(),'application/json')
@@ -973,43 +961,15 @@ class CacheHandler(Handler2E):
                 return self.respond(data,'video/mp2t')
         return super().do_GET()
 
-def wait_for_test(engine,telemetry):
-    print('\n▶ 2U 실기: 영상 재생바가 01:20을 넘어갈 때까지 탐색하지 마세요 (최초 자연 재생 60초 이상 확인 목적).')
-    print('▶ 01:20을 넘긴 후에 03:15 → 00:30 → 04:00 탐색. 첫 탐색 전 60초 미달이면 검증 미완료로 기록됩니다.')
-    print('▶ 2R과 같은 MVTools/인코더/캐시 설정 유지. 자연 재생과 탐색 후를 구분해 측정합니다.')
-    print('▶ 터미널 Return은 모든 시험 후 한 번만 누르세요. 자동 안전 중단이면 로그만 보내면 됩니다.')
-    done=threading.Event()
-    def reader():
-        try: input('▶ 실험 완료 후 Return: ')
-        except EOFError: pass
-        done.set()
-    threading.Thread(target=reader,daemon=True,name='2s-user-return').start()
-    milestones=set()
-    warned=False
-    while not done.wait(0.3):
-        if engine.runaway_event.is_set(): return False
-        with telemetry.lock:
-            first_seek=bool(telemetry.jumps)
-            positions=list(telemetry.samples)
-        if first_seek and not warned:
-            warned=True
-            if '60' not in milestones:
-                print('[2U 안내] 첫 탐색을 60초 연속 재생 검증 전에 감지했어요. 재생 테스트는 계속되지만 60초 인증은 미달로 저장됩니다.',flush=True)
-        if not first_seek and positions:
-            pos=positions[-1]['position_s']
-            for threshold in (30,60,80):
-                key=str(threshold)
-                if pos>=threshold and key not in milestones:
-                    milestones.add(key)
-                    print('[2U 자연 재생 진행] 동영상 위치 %02d:%02d 도달 / %s'%(threshold//60,threshold%60,
-                          '60초 목표 달성 후보 (최종 분석에서 검증)' if threshold==60 else '01:20 이후 탐색 진행 가능' if threshold==80 else '아직 탐색하지 마세요'),flush=True)
-    return engine.finish_observation()
-
 def bridge_duration(duration, fps, meta, start_at, pts_video=False):
     if not math.isfinite(duration) or duration < 2 or duration > 12 * 3600:
         raise RuntimeError('bridge_unsupported_duration')
     if not pts_video and not 0 < fps < 45:
         raise RuntimeError('bridge_unsupported_fps')
+    if pts_video and (meta.get('codec_name') in ('av1','vp9') or
+                      meta.get('pix_fmt')=='yuv420p10le' or
+                      (meta.get('width') or 0)*(meta.get('height') or 0)>BRIDGE_PIXEL_BUDGET):
+        raise RuntimeError('bridge_unsupported_cadence')
     if (meta.get('video_tracks') != 1 or
             meta.get('sample_aspect_ratio') not in (None,'N/A','0:1','1:1') or
             any(side.get('rotation') for side in meta.get('side_data_list', []))):
@@ -1026,15 +986,65 @@ def bridge_duration(duration, fps, meta, start_at, pts_video=False):
     return usable
 
 
-def bridge_video_width(meta):
-    if meta.get('codec_name') not in ('h264','hevc'):
+BRIDGE_PIXEL_BUDGET = 2_073_600
+SDR_TRANSFERS = {None, 'unknown', 'bt709', 'smpte170m', 'bt470bg', 'gamma22',
+                 'gamma28', 'bt2020-10', 'bt2020-12', 'iec61966-2-1'}
+
+
+def bridge_video_width(meta, *, extended_formats=False, high_fhd=False):
+    codec=meta.get('codec_name')
+    if codec not in ('h264','hevc','av1','vp9'):
         raise RuntimeError('bridge_unsupported_codec')
-    if meta.get('pix_fmt') not in ('yuv420p','yuvj420p') or meta.get('color_transfer') in ('smpte2084','arib-std-b67'):
+    if meta.get('color_transfer') not in SDR_TRANSFERS or any(
+            item.get('side_data_type') in ('DOVI configuration record','Mastering display metadata',
+                                           'Content light level metadata','HDR Dynamic Metadata SMPTE2094-40')
+            for item in meta.get('side_data_list', ())):
+        raise RuntimeError('bridge_unsupported_hdr')
+    pix_fmt=meta.get('pix_fmt')
+    ten_bit=pix_fmt=='yuv420p10le'
+    if pix_fmt not in ('yuv420p','yuvj420p','yuv420p10le') or meta.get('color_range') not in (None,'unknown','tv','pc'):
         raise RuntimeError('bridge_unsupported_pixel_format')
     width,height=int(meta.get('width') or 0),int(meta.get('height') or 0)
-    if not (640 <= width <= 3840 and 360 <= height <= 2160):
+    bt709_limited=meta.get('color_range')=='tv' and all(
+        meta.get(key)=='bt709' for key in ('color_space','color_transfer','color_primaries'))
+    validated_wide=(codec=='h264' and pix_fmt=='yuv420p' and bt709_limited and (width,height)==(2560,1080))
+    if (width < 64 or height < 64 or width%2 or height%2 or
+            (width*height>BRIDGE_PIXEL_BUDGET and not (validated_wide and extended_formats))):
         raise RuntimeError('bridge_unsupported_resolution')
-    return min(1920,width) // 2 * 2
+    main10 = codec == 'hevc' and meta.get('profile') == 'Main 10'
+    ten_bit_size = (width <= 1280 and height <= 720 or
+                    high_fhd and main10 and (width, height) == (1920, 1080))
+    if ten_bit and (not extended_formats or not (codec == 'h264' or main10) or
+                    not bt709_limited or not ten_bit_size):
+        raise RuntimeError('bridge_unsupported_pixel_format')
+    if codec=='av1' and (pix_fmt!='yuv420p' or not bt709_limited):
+        raise RuntimeError('bridge_unsupported_pixel_format')
+    if codec=='vp9':
+        tags={key.lower():value for key,value in (meta.get('tags') or {}).items()}
+        if (meta.get('profile')!='Profile 0' or pix_fmt!='yuv420p' or
+                meta.get('color_range')!='tv' or meta.get('color_space')!='bt709' or
+                any(meta.get(key) not in (None,'unknown','bt709')
+                    for key in ('color_primaries','color_transfer')) or tags.get('alpha_mode','0')!='0'):
+            raise RuntimeError('bridge_unsupported_pixel_format')
+    return width
+
+
+def bridge_color_args(meta):
+    return tuple(arg for key,option in (('color_range','-color_range'),('color_space','-colorspace'),
+                                       ('color_transfer','-color_trc'),('color_primaries','-color_primaries'),
+                                       ('chroma_location','-chroma_sample_location'))
+                 if (value:=meta.get(key)) not in (None,'unknown','unspecified') for arg in (option,value))
+
+
+def bridge_color_filter(meta):
+    # x264 reads frame colour fields. Output codec flags alone can leave the
+    # interpolated Y4M frames without primaries or a transfer characteristic.
+    gamma_names={'gamma22':'bt470m','gamma28':'bt470bg'}
+    fields = [('range',meta.get('color_range')),('colorspace',meta.get('color_space')),
+              ('color_trc',gamma_names.get(meta.get('color_transfer'),meta.get('color_transfer'))),
+              ('color_primaries',meta.get('color_primaries')),('chroma_location',meta.get('chroma_location'))]
+    fields=[f'{key}={value}' for key,value in fields if value not in (None,'unknown','unspecified')]
+    return 'setparams='+':'.join(fields) if fields else ''
 
 
 def bridge_audio_map(meta, selected):
@@ -1058,9 +1068,9 @@ def run(ns):
     print(f'[2U VIDEO] video={ns.video_segment_seconds}s, audio=4s (separate HLS renditions)',flush=True)
     print('[2U ENCODER LANES] policy='+ns.seek_lane_policy+' (reserved=1 ordinary+1 seek; shared=2 unrestricted; dynamic=2 available, seek-first queue)',flush=True)
     ffmpeg,ffprobe,vspipe=(found(t) for t in ('ffmpeg','ffprobe','vspipe'))
-    if not ffmpeg or not ffprobe or (not vspipe and not ns.mock_video):
+    if not ffmpeg or not ffprobe or not vspipe:
         raise RuntimeError('ffmpeg / ffprobe / vspipe 설치가 필요합니다.')
-    src=ns.input or (choose() if platform.system()=='Darwin' else None)
+    src=ns.input
     if src is None:
         print('[2U] 파일 선택 취소');return 0
     if not src.is_file():raise RuntimeError('원본 파일을 열 수 없습니다.')
@@ -1078,14 +1088,27 @@ def run(ns):
     analysis_start_s=round(analysis_started-worker_started,4)
     bridge_mode = ns.bridge_ready_file is not None or ns.bridge_media_check
     native_track = ns.original_first
+    resources = ResourceBudget.for_host(
+        os.environ.get('IINA_MOTION_RESOURCE_POLICY','auto'),
+        'high' if getattr(ns,'high_performance',False) else 'normal') if bridge_mode else None
     audio_map='0:a:0'
     width=1920
     pts_video=False
     source_info=media_fields({'fps':float(fps),'width':meta.get('width'),'height':meta.get('height'),
-                             'codec':meta.get('codec_name') or 'other'})
+                             'codec':meta.get('codec_name') or 'other','pixel_format':meta.get('pix_fmt'),
+                             'bit_depth':10 if (meta.get('pix_fmt') or '').endswith('10le') else
+                                          8 if meta.get('pix_fmt') in ('yuv420p','yuvj420p') else None,
+                             'matrix':meta.get('color_space'),'primaries':meta.get('color_primaries'),
+                             'transfer':meta.get('color_transfer'),'range':meta.get('color_range')})
     if bridge_mode:
         try:
-            width=bridge_video_width(meta)
+            ten_bit=meta.get('pix_fmt')=='yuv420p10le'
+            wide=(meta.get('width') or 0)*(meta.get('height') or 0)>BRIDGE_PIXEL_BUDGET
+            extended=(ten_bit or wide) and native_track and resources is not None and resources.extended_formats_allowed()
+            hevc10 = ten_bit and meta.get('codec_name') == 'hevc'
+            high_fhd = bool(extended and hevc10 and resources.performance == 'high' and
+                            (meta['width'], meta['height']) == (1920, 1080))
+            width=bridge_video_width(meta,extended_formats=extended,high_fhd=high_fhd)
             if not native_track:
                 audio_map=bridge_audio_map(meta,ns.audio_stream_index)
             rate, cadence=verified_cadence(ffprobe,src,duration,meta,fps,ns.source_cadence_cache)
@@ -1099,6 +1122,14 @@ def run(ns):
                 source_info['timeline']='pts'
             else:
                 raise RuntimeError('bridge_timeline_analysis_required')
+            if hevc10 and pts_video:
+                raise RuntimeError('bridge_unsupported_cadence')
+            if (ten_bit or wide) and not pts_video and fps>30:
+                raise RuntimeError('bridge_unsupported_fps')
+            if (ten_bit or wide or meta.get('codec_name') in ('av1','vp9')) and not pts_video:
+                # Matroska can report the audio tail as the whole file's length.
+                # The last decoded video frame must still have a neighbour for FlowFPS.
+                meta={**meta,'duration':probe_video_tail(ffprobe,src,duration,meta['index'])}
             ns.seconds=bridge_duration(duration,fps,meta,ns.start_at,pts_video)
             source_info['supported']=True
             source_info['adaptive_eligible']=bool(not pts_video and AdaptiveVideo.supported(meta,fps,width))
@@ -1117,17 +1148,12 @@ def run(ns):
     analysis_s=round(time.monotonic()-analysis_started,4)
     print('[2U SOURCE FPS] processing_rate=%s'%fps,flush=True)
     if not audio or not (pts_video or 0<fps<45):raise RuntimeError('45fps 미만 영상과 오디오가 필요합니다.')
-    if not ns.mock_video and not bridge_mode:
-        if meta.get('codec_name')!='h264' or '10' in str(meta.get('pix_fmt') or '') or meta.get('color_transfer') in ('smpte2084','arib-std-b67'):
-            raise RuntimeError('이번 시험은 H.264 8-bit SDR 원본만 지원합니다.')
-        if int(meta.get('width') or 0)<1920 or int(meta.get('height') or 0)<1080:
-            raise RuntimeError('1080p 이상 원본만 지원합니다.')
     out=ns.output_dir or Path(__file__).resolve().parent/'2U_결과'
     out.mkdir(parents=True,exist_ok=True)
     start=time.monotonic()
     report={'experiment':'2U','goal':'Certify at least 60s genuinely uninterrupted natural playback using 2R/2S smooth MVTools baseline, then separately inspect seeks',
             'input_path_saved':False,'token_saved':False,'stock_iina_modified':False,
-            'duration_s':ns.seconds,'output_fps':60,'mock_video':bool(ns.mock_video),
+            'duration_s':ns.seconds,'output_fps':60,'mock_video':False,
             'actual_first_frame_latency_measured':False,
             'video_frame_visibility_measured':False,
             'buffer_monitor':'read-only mpv diagnostic properties; properties may be unsupported or unavailable',
@@ -1161,10 +1187,28 @@ def run(ns):
         if ns.bridge_stop_file and ns.bridge_stop_file.is_file():
             return 0
         engine=SeekTimelineEngine(src,root,ffmpeg,ffprobe,vspipe,ffms_env(),fps,0,ns.seconds,True,
-                  width=(min(320,int(meta.get('width') or 320)) if ns.mock_video else width),
-                  cache_mib=ns.cache_mib,budget=ns.budget,seek_strategy='fast',mock_video=ns.mock_video)
-        if bridge_mode and meta.get('pix_fmt')=='yuv420p':
-            engine.enable_raw_input(meta['width'],meta['height'])
+                  width=width,
+                  cache_mib=ns.cache_mib,budget=ns.budget,seek_strategy='fast')
+        if bridge_mode:
+            full_range=meta.get('color_range')=='pc' or meta.get('pix_fmt')=='yuvj420p'
+            engine.preserve_dimensions(meta['width'],meta['height'],full_range=full_range,ten_bit=ten_bit)
+            colors={**meta,'color_range':'pc'} if full_range else meta
+            engine.motion_color_args=bridge_color_args(colors)
+            engine.motion_color_filter=bridge_color_filter(colors)
+            engine.require_owned_input = hevc10
+            engine.fixed_plan = hevc10
+            if high_fhd:
+                resources.raw_limit = VALIDATED_FHD10_LIMIT
+            engine.require_realtime = ten_bit or meta['width'] > 1920 or meta['height'] > 1080
+            engine.allow_pts_repair = not (ten_bit or wide or meta.get('codec_name')=='vp9')
+            if meta.get('codec_name')=='av1':
+                engine.motion_color_args+=('-bsf:v','h264_metadata=colour_primaries=1:transfer_characteristics=1:'
+                                                    'matrix_coefficients=1:video_full_range_flag=0')
+            elif full_range:
+                engine.motion_color_args+=('-bsf:v','h264_metadata=video_full_range_flag=1')
+            if not ten_bit or (extended and not pts_video):
+                engine.enable_raw_input(meta['width'],meta['height'])
+        engine.resources=resources
         engine.pts_video=pts_video
         engine.verify_cfr=bridge_mode and not pts_video
         if native_track:
@@ -1176,7 +1220,7 @@ def run(ns):
                             engine.close()
                             return
                 threading.Thread(target=interrupt_native,daemon=True,name='motion-native-stop').start()
-                if ns.indexed_video:
+                if ns.indexed_video or (getattr(ns,'indexed_vfr',False) and pts_video):
                     engine.cache_limit=64*1024*1024
                     serve_indexed(engine,ns.bridge_ready_file,ns.bridge_stop_file,ns.native_cursor,
                                   ns.bridge_max_wall_s,ns.start_at,duration)
@@ -1290,7 +1334,8 @@ def run(ns):
         srv.prepare_lock=threading.Lock()
         srv.prepare_count=0
         srv.entry_offset=0
-        srv.engine=engine;srv.has_audio=True;srv.master=make_master(True)
+        dimensions=(meta['width'],meta['height']) if bridge_mode else (1920,1080)
+        srv.engine=engine;srv.has_audio=True;srv.master=make_master(True,dimensions)
         srv.audio_manager=audio_manager;srv.audio_playlist=audio_manager.playlist()
         srv.audio_strategy=('On-demand 32s AAC with atomic 4s fragment publication'
                             if isinstance(audio_manager,LongAudio) else 'R3.2-B single continuous AAC encoder')
@@ -1311,13 +1356,6 @@ def run(ns):
         if ns.bridge_stop_file:
             threading.Thread(target=interrupt_startup,daemon=True,name='motion-stop').start()
         try:
-            if not bridge_mode:
-                with urllib.request.urlopen(url,timeout=10) as u:
-                    assert b'#EXT-X-STREAM-INF' in u.read()
-                with urllib.request.urlopen(base+'seg_00000.ts',timeout=135) as u:
-                    assert u.read(1)==b'\x47'
-                with urllib.request.urlopen(base+'audio_00000.ts',timeout=10) as u:
-                    assert u.read(1)==b'\x47'
             try:
                 prepared=prepare_at(ns.start_at,parallel=bridge_mode)
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
@@ -1333,41 +1371,7 @@ def run(ns):
                                           'source_analysis_start_s':analysis_start_s,
                                           'worker_to_prepared_s':round(time.monotonic()-worker_started,4)}
             print(f'[2U STARTUP] 첫 영상 + 오디오 준비 {report["initial_prepare_s"]:.2f}s / 시작 차이 {report["first_av_delta_s"]:.5f}s',flush=True)
-            print('[2U] 필수 플러그인: Motion 2U Sustained Playback v0.4.6 (2T v0.4.5에서 업데이트)')
-            print('[2U] 2H의 HTTP 503 게이트 없음. %s; 영상 조각=%ds, AAC 조각=4s.'%(('합성 모의 프레임(개발 검사 전용)' if ns.mock_video else '실제 MVTools 보간만 생성'),ns.video_segment_seconds))
-            print('[2U] 목표 mpv file-local cache=yes, cache-secs=12, max-bytes=32MiB, readahead=2s, hysteresis=3s.')
-            print('[2U] 2M 기준선 기본: 공유 2슬롯 / 병렬 다음 구간 준비=%s (A/B: --parallel)'%ns.warm_next)
-            print('[2U] 재생 위치보다 40초 이상 앞선 HTTP 구간 4개가 10초 내 요청되면 고부하 방지 자동 중단.')
-            if ns.smoke:
-                try:
-                    urllib.request.urlopen(base+'motion2e?token=invalid&pos=6&cfg=hook_ok',timeout=5)
-                    raise AssertionError('invalid token accepted')
-                except urllib.error.HTTPError as e:
-                    assert e.code==403
-                with urllib.request.urlopen(base+f'motion2e?token={token}&pos=2&cfg=hook_ok&cfgnote=smoke',timeout=5) as u:
-                    assert u.status==200
-                with urllib.request.urlopen(base+'seg_00002.ts',timeout=90) as u:
-                    assert u.status==200 and u.read(1)==b'\x47'
-                with urllib.request.urlopen(base+'audio_00002.ts',timeout=10) as u:
-                    assert u.status==200 and u.read(1)==b'\x47'
-                with urllib.request.urlopen(base+'seg_00003.ts',timeout=90) as u:
-                    assert u.status==200
-                # No 503 when sufficiently far: while mock takes cheap frame dup for test,
-                # all true production segments are constrained to MVTools only.
-                with urllib.request.urlopen(base+'seg_00030.ts',timeout=90) as u:
-                    assert u.status==200 and u.read(1)==b'\x47'
-                assert telemetry.config_snapshot()['reported_profile']=='hook_ok'
-                assert not engine.runaway_event.is_set()
-                # 6s joint HLS decode crosses three 2s video segments and two 4s audio segments.
-                with urllib.request.urlopen(base+f'motion2e?token={token}&pos=0&cfg=hook_ok',timeout=5) as u:
-                    assert u.status==200
-                p=subprocess.run([ffmpeg,'-hide_banner','-v','error','-nostdin','-i',url,
-                    '-t','6','-map','0:v:0','-map','0:a:0','-f','null','-'],
-                    capture_output=True,text=True,timeout=120)
-                if p.returncode:raise RuntimeError('HLS A/V decode failed: '+p.stderr[-600:])
-                report['smoke_result']='HTTP 200, invalid token rejection, telemetry recording, 6s HLS A/V decode crossing mismatched video/audio segment boundaries; MOCK video only (no real MVTools or IINA runtime)'
-                print('[2U SMOKE OK] 모든 영상 GET 200, 플러그인 상태 수신, HLS A/V 디코딩 (합성 모의 영상)',flush=True)
-            elif ns.bridge_ready_file is not None:
+            if ns.bridge_ready_file is not None:
                 # Integration preview: headless server for explicit IINA sidebar action.
                 # The source and token are not written into the measurement report.
                 if ns.bridge_stop_file is None:raise RuntimeError('bridge stop control required')
@@ -1405,41 +1409,6 @@ def run(ns):
                     time.sleep(.2)
                 report['success_exit']=True
                 report['bridge_playback_confirmed']=bool(telemetry.sample_count)
-            else:
-                if platform.system()=='Darwin' and not ns.no_open:
-                    with contextlib.suppress(Exception):subprocess.run(['pbcopy'],input=url,text=True,capture_output=True,timeout=5)
-                    if Path('/Applications/IINA.app').is_dir():
-                        p=subprocess.run(['open','-a','/Applications/IINA.app',url],capture_output=True,text=True,timeout=15)
-                        print('[2U IINA 열기]', '요청됨' if p.returncode==0 else '수동 열기 필요',flush=True)
-                print('[2U URL] 클립보드 복사. 안 열리면 IINA → URL 열기 → 붙여넣기')
-                print('[2U 통신 확인] 최대 12초. 위치 통신이 없으면 중단; 캐시 설정 실패는 진단만 계속.',flush=True)
-                t0=time.monotonic()
-                while time.monotonic()-t0<12:
-                    if engine.runaway_event.is_set():
-                        report['safety_abort']=True
-                        print('[2U 안전 중단] 연결 확인 도중 선행 요청 과다 감지.',flush=True)
-                        return 4
-                    if telemetry.sample_count:
-                        # Allow later hooks to run, but do not require settings to succeed.
-                        time.sleep(1.0)
-                        break
-                    time.sleep(.25)
-                status=telemetry.config_snapshot()['reported_profile']
-                if not telemetry.sample_count:
-                    report['handshake_timeout']=True
-                    print('[2U 중단] 위치 보고가 12초 동안 없어 연결 확인 실패.',flush=True)
-                    print('    플러그인 v0.4.5 설치/활성화, IINA 완전 종료 후 다시 실행 필요.',flush=True)
-                    return 3
-                print(f'[2U 플러그인 확인] 위치 보고={telemetry.sample_count} / cfg={status}',flush=True)
-                print('[2U 설정 상태] '+telemetry.config_snapshot()['profile_note'],flush=True)
-                print('[2U 설정 상세 보고] '+str(len(telemetry.config_snapshot()['stage_reports']))+'개 단계 수신',flush=True)
-                if status not in ('hook_ok','hook_verified'):
-                    print('[2U 진단 계속] 파일별 캐시 설정 미확인. 효과를 가정하지 않으며, 먼 요청 폭증 시 즉시 안전 종료.',flush=True)
-                else:
-                    print('[2U 진단 계속] 60fps 메타정보 외 출력 PTS/프레임 변화·mpv 디스플레이 값도 측정합니다.',flush=True)
-                if not wait_for_test(engine,telemetry):
-                    report['safety_abort']=True
-                    return 4
             report['success_exit']=True
             print('[2U PREWARM CONFIG] shared-2-slots=%s, parallel-next=%s'%(ns.seek_lane_policy=='shared',ns.warm_next),flush=True)
             print('[2U RESULT] 위치 보고=%d / MVTools=%d / 복제=%d / 40초초과 선행요청=%d / 안전중단=%s'%(
@@ -1490,7 +1459,7 @@ def run(ns):
             report['cache_probe']=report['video']['cache_probe_2s']
             report['audio']=audio_manager.snapshot()
             report['safety_abort']=bool(report['safety_abort'] or engine.runaway_event.is_set())
-            if report['success_exit'] and not ns.smoke:
+            if report['success_exit']:
                 print('[2U FRAME AUDIT] 임시 영상 조각의 인코딩 프레임·PTS·변화량만 검사합니다.',flush=True)
                 try:
                     from frame_cadence_audit import audit_generated_segments
@@ -1513,7 +1482,7 @@ def run(ns):
 
 def main():
     ap=argparse.ArgumentParser(description='IINA Motion 2U 60fps quality and frame cadence audit with 2M shared baseline')
-    ap.add_argument('--input',type=Path)
+    ap.add_argument('--input',type=Path,required=True)
     ap.add_argument('--seconds',type=int,default=300)
     ap.add_argument('--output-dir',type=Path)
     ap.add_argument('--cache-mib',type=int,default=256)
@@ -1530,21 +1499,24 @@ def main():
     ap.add_argument('--adaptive-fps',action='store_true')
     ap.add_argument('--original-first',action='store_true')
     ap.add_argument('--indexed-video',action='store_true')
+    ap.add_argument('--indexed-vfr',action='store_true',
+                    help='Use continuous indexed supply for verified VFR in the original-first path.')
+    ap.add_argument('--high-performance',action='store_true')
     ap.add_argument('--smooth-playback',action='store_true')
     ap.add_argument('--native-cursor',type=Path)
     ap.add_argument('--bridge-media-check',action='store_true')
     ap.add_argument('--source-cadence-cache',type=Path)
-    ap.add_argument('--mock-video',action='store_true')
-    ap.add_argument('--smoke',action='store_true')
     args=ap.parse_args()
-    if (args.bridge_ready_file or args.bridge_media_check) and (args.mock_video or args.smoke):
-        ap.error('bridge requires genuine MVTools')
+    if not args.bridge_ready_file and not args.bridge_media_check:
+        ap.error('a bridge session is required')
     if args.original_first and (not args.bridge_ready_file or not args.bridge_stop_file or not args.native_cursor):
         ap.error('original-first requires private bridge control files')
     if args.smooth_playback and not args.original_first:
         ap.error('smooth playback requires original-first')
+    if args.high_performance and (not args.original_first or args.smooth_playback or args.adaptive_fps):
+        ap.error('high performance requires the common original-first path')
     if args.indexed_video and (not args.original_first or args.adaptive_fps or
-                               args.video_segment_seconds!=2 or args.mock_video):
+                               args.video_segment_seconds!=2):
         ap.error('indexed video requires original-first 2-second MVTools segments')
     if args.seconds!=300:ap.error('2U은 5분 고정 시험입니다')
     try:return run(args)

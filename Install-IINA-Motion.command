@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-PLUGIN="$DIR/IINA-Motion-2W.30.iinaplgz"
+PLUGIN="$DIR/IINA-Motion-2W.52.iinaplgz"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -74,10 +74,10 @@ main() {
     if [[ "$mode" == check ]]; then
         verify_bundle ||
             die '파일 검사에 실패했습니다. ZIP을 다시 풀어 주세요.'
-        printf '2W.30 설치 파일 검사를 통과했습니다.\n'
+        printf '2W.52 설치 파일 검사를 통과했습니다.\n'
         return 0
     fi
-    printf 'IINA-Motion 2W.30\n'
+    printf 'IINA-Motion 2W.52\n'
 
     local python app result=3
     python=$(find_python || true)
@@ -109,7 +109,7 @@ main() {
     fi
     recover_startup "$python" || die '이전 플러그인의 시작 오류를 복구하지 못했습니다. 위 안내를 확인해 주세요.'
     open_plugin "$app" || die 'IINA의 플러그인 설치 화면을 열지 못했습니다. IINA 설정의 플러그인에서 패키지를 열어 주세요.'
-    printf '\nIINA 설치 창에서 IINA-Motion 0.4.40 설치 또는 업데이트를 확인해 주세요.\n'
+    printf '\nIINA 설치 창에서 IINA-Motion 0.5.0 설치 또는 업데이트를 확인해 주세요.\n'
     printf '취소했거나 창을 닫았다면 이 설치 파일을 다시 실행할 수 있습니다.\n'
 }
 

@@ -16,13 +16,14 @@ import os
 import re
 from pathlib import Path
 import secrets
+import stat
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from bridge_runtime_preflight import check_environment, categorize_vspipe, runtime_environment, runtime_fingerprint
-from motion_admin import Installation, PLUGIN_IDS, load_json
+from motion_admin import Installation, PLUGIN_IDS, load_json, worker_matches, remove_session_cursor
 from motion_diagnostics import ReportError, active_snapshot, dependencies, report_document, write_zip
 
 HOME = Path.home()/'Library'/'Application Support'/'IINA-Motion-Bridge'
@@ -33,7 +34,8 @@ LOCK = HOME/'bridge.lock'
 CODE = RUNTIME/'experiment2u_integrated.py'
 LAST_FAILURE = HOME/'last_failure.json'
 VERSION = '2W.4'
-REVISION = '2W.30'
+REVISION = '2W.52'
+ENGINE_DISPLAY_VERSION = '2YA.v01'
 SESSION_ID = re.compile(r'[0-9a-f]{24}')
 
 class BridgeError(Exception):
@@ -44,25 +46,64 @@ class BridgeError(Exception):
 def emit(**kwargs):
     print(json.dumps(kwargs, ensure_ascii=False, separators=(',',':')),flush=True)
 
-def prepare():
-    HOME.mkdir(parents=True,exist_ok=True,mode=0o700)
-    STATE.mkdir(parents=True,exist_ok=True,mode=0o700)
-    os.chmod(HOME,0o700);os.chmod(STATE,0o700)
+def private_directory(path, *, create=False):
+    """Validate private state directories, including their parents, before use."""
+    if not path.is_relative_to(HOME):
+        raise BridgeError('unsafe_state_path')
+    if HOME.is_relative_to(Path.home()):
+        for ancestor in HOME.relative_to(Path.home()).parents:
+            parent = Path.home() / ancestor
+            if parent.is_symlink():
+                raise BridgeError('unsafe_state_path')
+    directories = [HOME, *(HOME / parent for parent in reversed(path.relative_to(HOME).parents)
+                            if parent != Path('.'))]
+    if path != HOME:
+        directories.append(path)
+    for directory in directories:
+        if create:
+            directory.mkdir(parents=directory == HOME, exist_ok=True, mode=0o700)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise BridgeError('unsafe_state_path')
+    return path
 
-def atomic_json(path,obj):
-    path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    tmp=path.with_suffix('.new')
-    with open(tmp,'w',encoding='utf-8') as h:
-        os.chmod(tmp,0o600)
-        json.dump(obj,h,ensure_ascii=False)
-        h.flush();os.fsync(h.fileno())
-    os.replace(tmp,path)
+
+def prepare():
+    private_directory(STATE, create=True)
+    for directory in (HOME, STATE):
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
+
+
+def atomic_bytes(path, data):
+    private_directory(path.parent)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name + '-')
+    try:
+        with os.fdopen(fd, 'wb') as output:
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def atomic_json(path, obj):
+    atomic_bytes(path, json.dumps(obj, ensure_ascii=False).encode('utf-8'))
+
 
 def read_json(path):
-    try:
-        v=json.loads(path.read_text(encoding='utf-8'))
-        return v if isinstance(v,dict) else None
-    except (OSError,ValueError):return None
+    return load_json(path) or None
+
+
+def signal_stop(path):
+    private_directory(path.parent)
+    fd = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600)
+    os.close(fd)
+
 
 def alive(pid):
     if type(pid) is not int or pid<=1:return False
@@ -73,8 +114,12 @@ def alive(pid):
 @contextlib.contextmanager
 def lock():
     prepare()
-    with open(LOCK,'a+b') as h:
-        os.chmod(LOCK,0o600)
+    fd = os.open(LOCK, os.O_CREAT | os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'a+b') as h:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise BridgeError('unsafe_state_path')
+        os.fchmod(fd, 0o600)
         fcntl.flock(h.fileno(),fcntl.LOCK_EX)
         try:yield
         finally:fcntl.flock(h.fileno(),fcntl.LOCK_UN)
@@ -85,7 +130,11 @@ def get_current(clean=True):
     if not SESSION_ID.fullmatch(str(data.get('session',''))):
         if clean:CURRENT.unlink(missing_ok=True)
         return None
-    if alive(data.get('pid')):return data
+    folder = STATE / data['session']
+    if folder.exists() or folder.is_symlink():
+        private_directory(folder)
+    if alive(data.get('pid')) and worker_matches(data['pid'], RUNTIME, folder):
+        return data
     if clean:
         # Stale process URLs must never outlive the session as readable files.
         folder=STATE/str(data.get('session',''))
@@ -99,7 +148,8 @@ def get_current(clean=True):
             for candidate in folder.glob('media-*'):
                 if re.fullmatch(r'media-[a-z0-9_]{8}',candidate.name) and not candidate.is_symlink():
                     shutil.rmtree(candidate,ignore_errors=True)
-            with contextlib.suppress(OSError):native_cursor(data['session']).unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                remove_session_cursor(folder/'ready.json', native_cursor(data['session']))
         with contextlib.suppress(OSError):(folder/'ready.json').unlink(missing_ok=True)
         CURRENT.unlink(missing_ok=True)
     return None
@@ -119,9 +169,11 @@ FAILURE_REASONS = {
  'loopback_unavailable': '보조 엔진이 Mac의 127.0.0.1 로컬 포트를 열지 못했습니다.',
  'unsupported_tracks': '영상 트랙 하나와 정사각형 픽셀이 필요합니다. 회전이 지정된 영상은 원본으로 재생합니다.',
  'unsupported_fps': '45fps 미만 영상을 지원합니다.',
- 'unsupported_codec': 'H.264 또는 HEVC 영상이 필요합니다.',
- 'unsupported_pixel_format': '8비트 SDR 4:2:0 영상을 지원합니다.',
- 'unsupported_resolution': '가로 640~3840, 세로 360~2160픽셀 영상을 지원합니다.',
+ 'unsupported_codec': 'H.264, HEVC 또는 지원 조건의 AV1 영상이 필요합니다.',
+ 'unsupported_pixel_format': '지원하지 않는 비트 심도, 픽셀 형식 또는 색 범위입니다.',
+ 'unsupported_hdr': '지원하지 않는 HDR 형식은 원본으로 재생합니다.',
+ 'unsupported_performance': '60fps 보간 생성이 재생 속도를 따라가지 못해 원본으로 재생합니다.',
+ 'unsupported_resolution': '원본의 픽셀 수 또는 영상 크기가 지원 범위를 벗어났습니다.',
  'missing_audio': '보간에 사용할 내장 음성 트랙이 없습니다.',
  'audio_selection_unavailable': '선택한 내장 음성 트랙을 확인할 수 없습니다.',
  'unsupported_duration': '2초 이상 12시간 이하의 원본만 보간할 수 있습니다.',
@@ -183,6 +235,8 @@ def classify_backend_log(log_path):
       ('unsupported_fps',('bridge_unsupported_fps',)),
       ('unsupported_codec',('bridge_unsupported_codec',)),
       ('unsupported_pixel_format',('bridge_unsupported_pixel_format',)),
+      ('unsupported_hdr',('bridge_unsupported_hdr',)),
+      ('unsupported_performance',('unsupported_performance',)),
       ('unsupported_resolution',('bridge_unsupported_resolution',)),
       ('missing_audio',('bridge_missing_audio',)),
       ('audio_selection_unavailable',('bridge_audio_selection_unavailable',)),
@@ -250,7 +304,7 @@ def recover_prior_failure():
     try:
         candidates=[]
         for session in STATE.iterdir():
-            if not session.is_dir() or not re.fullmatch(r'[0-9a-f]{24}',session.name):continue
+            if session.is_symlink() or not session.is_dir() or not re.fullmatch(r'[0-9a-f]{24}',session.name):continue
             p=session/'execution.log'
             if p.is_file() and not p.is_symlink():
                 candidates.append((p.stat().st_mtime,p))
@@ -318,13 +372,13 @@ def diagnose():
 
 def cached_preflight(folder):
     cache = HOME / 'runtime-check'
-    cache.mkdir(mode=0o700, exist_ok=True)
+    private_directory(cache, create=True)
     env = runtime_environment(folder / 'vs-config')
     fingerprint = runtime_fingerprint(env, RUNTIME)
     stamp = read_json(cache / 'verified.json') or {}
     template = cache / 'vapoursynth.toml'
     config = folder / 'vs-config' / 'vapoursynth' / 'vapoursynth.toml'
-    if fingerprint and fingerprint == stamp.get('fingerprint') and template.is_file():
+    if fingerprint and fingerprint == stamp.get('fingerprint') and not template.is_symlink() and template.is_file():
         try:
             data = template.read_bytes()
             if sha256(data).hexdigest() == stamp.get('config_sha256'):
@@ -337,7 +391,7 @@ def cached_preflight(folder):
     result = check_environment(env, work_dir=folder)
     if result['ok'] and fingerprint and config.is_file() and fingerprint == runtime_fingerprint(env, RUNTIME):
         data = config.read_bytes()
-        template.write_bytes(data)
+        atomic_bytes(template, data)
         atomic_json(cache / 'verified.json', {'fingerprint': fingerprint,
                                             'config_sha256':sha256(data).hexdigest()})
     return env, result, False
@@ -348,14 +402,15 @@ def native_cursor(session):
 
 
 def start(source, session, position, audio_stream_index=None, adaptive=False, original_first=False, smooth=False,
-          indexed=False):
-    if not CODE.is_file():raise BridgeError('bridge_not_installed')
+          indexed=False, high_performance=False):
+    if not CODE.is_file() or CODE.is_symlink():raise BridgeError('bridge_not_installed')
+    private_directory(RUNTIME)
     if not session or not SESSION_ID.fullmatch(session):raise BridgeError('invalid_session')
     if not math.isfinite(position) or not 0 <= position < 43200:
         raise BridgeError('unsupported_position')
     src=Path(source).expanduser()
     if not src.is_absolute() or not src.is_file():raise BridgeError('source_file_unavailable')
-    if src.suffix.lower() not in ('.mp4','.mkv','.mov','.m4v','.ts'):
+    if src.suffix.lower() not in ('.mp4','.mkv','.mov','.m4v','.ts','.webm'):
         raise BridgeError('unsupported_file_extension')
     with lock():
         if get_current():raise BridgeError('another_session_running')
@@ -382,16 +437,25 @@ def start(source, session, position, audio_stream_index=None, adaptive=False, or
         if adaptive:
             cmd.append('--adaptive-fps')
         if original_first:
-            cmd = ['/usr/bin/nice','-n','10',*cmd,'--original-first','--native-cursor',
+            if not Installation(Path.home()).parents_safe(native_cursor(session)):
+                raise BridgeError('unsafe_state_path')
+            from resource_budget import ResourceBudget
+            resources = ResourceBudget.for_host(os.environ.get('IINA_MOTION_RESOURCE_POLICY','auto'),
+                                                'high' if high_performance else 'normal')
+            cmd = ['/usr/bin/nice','-n',str(resources.worker_nice()),*cmd,'--original-first','--native-cursor',
                    str(native_cursor(session))]
             if smooth:
                 cmd.append('--smooth-playback')
+            else:
+                cmd.append('--indexed-vfr')
             if indexed:
                 cmd.append('--indexed-video')
+            if high_performance:
+                cmd.append('--high-performance')
         if audio_stream_index is not None:
             cmd.extend(('--audio-stream-index',str(audio_stream_index)))
         log=folder/'execution.log'
-        with log.open('wb') as h:
+        with log.open('xb') as h:
             proc=subprocess.Popen(cmd,cwd=str(RUNTIME),stdin=subprocess.DEVNULL,
                     stdout=h,stderr=subprocess.STDOUT,start_new_session=True,close_fds=True,env=env)
         atomic_json(CURRENT,{'session':session,'pid':proc.pid})
@@ -404,7 +468,7 @@ def start(source, session, position, audio_stream_index=None, adaptive=False, or
         data=read_json(ready)
         if data and data.get('ready') and data.get('pid')==proc.pid:
             if data.get('version')!=VERSION:
-                stop_file.touch(mode=0o600,exist_ok=True)
+                signal_stop(stop_file)
                 raise BridgeError('bridge_version_mismatch')
             emit(ok=True,status='ready',version=VERSION,session=session,url=data.get('url'),
                  duration_s=data['duration_s'],output_fps=60,media=read_json(folder/'source-info.json'),
@@ -424,14 +488,14 @@ def start(source, session, position, audio_stream_index=None, adaptive=False, or
                     failure=classify_backend_log(log)
                     if failure['code'] in ('vsscript_python_config','python_dependency','ffms2_plugin',
                                            'native_library','mvtools_encoding','vspipe_script_error'):
-                        (HOME/'runtime-check'/'verified.json').unlink(missing_ok=True)
+                        (private_directory(HOME/'runtime-check')/'verified.json').unlink(missing_ok=True)
                     save_failure(failure)
                     CURRENT.unlink(missing_ok=True)
                 else:
                     failure=classify_backend_log(log)
             raise BridgeError('backend_initialization_failed:'+failure['code'],read_json(folder/'source-info.json'))
         time.sleep(.1)
-    stop_file.touch(mode=0o600,exist_ok=True)
+    signal_stop(stop_file)
     raise BridgeError('backend_startup_timeout_requested_stop')
 
 
@@ -442,7 +506,7 @@ def stop(session=None):
             emit(ok=True,status='already_stopped',version=VERSION)
             return
         folder=STATE/data['session']
-        (folder/'stop.signal').touch(mode=0o600,exist_ok=True)
+        signal_stop(folder/'stop.signal')
         emit(ok=True,status='stop_requested',version=VERSION,session=data['session'])
 
 
@@ -450,12 +514,12 @@ def status():
     with lock():
         data=get_current()
         if not data:
-            emit(ok=True,status='not_running',version=VERSION,revision=REVISION,installed=CODE.is_file(),
+            emit(ok=True,status='not_running',version=VERSION,revision=REVISION,engine_display_version=ENGINE_DISPLAY_VERSION,installed=CODE.is_file(),
                  indexed_video=True,last_failure=last_failure())
             return
         folder=STATE/data['session']
         phase='stopping' if (folder/'stop.signal').is_file() else 'running' if (folder/'ready.json').is_file() else 'starting'
-        emit(ok=True,status=phase,version=VERSION,revision=REVISION,session=data['session'],
+        emit(ok=True,status=phase,version=VERSION,revision=REVISION,engine_display_version=ENGINE_DISPLAY_VERSION,session=data['session'],
              installed=CODE.is_file(),indexed_video=True,last_failure=None)
 
 
@@ -490,14 +554,15 @@ def export_report(folder, session, client):
                 engine=active_snapshot(base/'ready.json')
                 if window_status := load_json(base/'window-status.json'):
                     engine={'native_track':window_status.get('counts'),
-                            'native_events':window_status.get('events')}
+                            'native_events':window_status.get('events'),
+                            'resource_budget':window_status.get('resource_budget')}
                 elif indexed := (load_json(base/'indexed-result.json') or load_json(base/'indexed-status.json')):
-                    engine={'indexed_track':indexed}
+                    engine={'indexed_track':indexed,'resource_budget':indexed.get('resource_budget')}
                 elif not engine and not (base/'results').is_symlink():
                     engine=load_json(base/'results'/'2U_측정결과.json')
         failure={} if payload.get('phase')=='playing' and not payload.get('error') else last_failure() or {}
         document=report_document(payload,media,engine,dependencies(),REVISION,VERSION,failure,
-                                 set(FAILURE_REASONS))
+                                 set(FAILURE_REASONS),ENGINE_DISPLAY_VERSION)
     except (OSError, ValueError, TypeError) as error:
         raise ReportError('report_collect_failed','collect') from error
     file=write_zip(Path(folder),document)
@@ -515,6 +580,7 @@ def main():
     parser.add_argument('--original-first',action='store_true')
     parser.add_argument('--smooth-playback',action='store_true')
     parser.add_argument('--indexed-video',action='store_true')
+    parser.add_argument('--high-performance',action='store_true')
     parser.add_argument('--folder')
     parser.add_argument('--client',default='{}')
     a=parser.parse_args()
@@ -526,8 +592,10 @@ def main():
                 raise BridgeError('bridge_response_invalid')
             if a.indexed_video and (not a.original_first or not a.smooth_playback or a.adaptive_fps):
                 raise BridgeError('bridge_response_invalid')
+            if a.high_performance and (not a.original_first or a.smooth_playback or a.adaptive_fps):
+                raise BridgeError('bridge_response_invalid')
             start(a.source,a.session,a.position,a.audio_stream_index,a.adaptive_fps,a.original_first,
-                  a.smooth_playback,a.indexed_video)
+                  a.smooth_playback,a.indexed_video,a.high_performance)
         elif a.command=='stop':stop(a.session)
         elif a.command=='diagnose':diagnose()
         elif a.command=='preflight':

@@ -238,18 +238,19 @@ try{
 // after IINA confirms the target has loaded in this window.
 (function () {
   const { sidebar, menu, utils } = iina;
-  const VERSION = '0.4.40';
+  const VERSION = '0.5.0';
   const BRIDGE = '2W.4';
-  const BRIDGE_REVISION = '2W.30';
+  const BRIDGE_REVISION = '2W.52';
+  const ENGINE_DISPLAY_VERSION = '2YA.v01';
   const PROJECT_URL = 'https://github.com/Bak2ya/IINA-Motion';
   const RELEASE_TAG = 'v' + VERSION;
   const RELEASE_API = 'https://api.github.com/repos/Bak2ya/IINA-Motion/releases/tags/' + RELEASE_TAG;
-  const INSTALLER_ASSET = 'IINA-Motion-2W.30_Mac-Installer.zip';
+  const INSTALLER_ASSET = 'IINA-Motion-2W.52_Mac-Installer.zip';
   const BRIDGE_HOME = '~/Library/Application Support/IINA-Motion-Bridge/';
   const RUNTIME = BRIDGE_HOME + 'runtime/';
   const HELPER = RUNTIME + 'bridge_manager_2u.py';
   const INDEXED_STREAM=/^http:\/\/127\.0\.0\.1:\d+\/c\/[0-9a-f]{32}\/motion\.mkv$/;
-  const EXTENSIONS = ['mp4', 'mkv', 'mov', 'm4v', 'ts'];
+  const EXTENSIONS = ['mp4', 'mkv', 'mov', 'm4v', 'ts', 'webm'];
   const SUBTITLE_SLOTS = [
     {key:'id', property:'sid', visibility:'sub-visibility'},
     {key:'secondID', property:'secondary-sid', visibility:'secondary-sub-visibility'}
@@ -619,10 +620,24 @@ try{
     });
   }
 
+  function initializePerformanceMode() {
+    // Retain the old key for installations that still use supply preferences.
+    if (iina.preferences.get('performance_mode')==null) {
+      iina.preferences.set('performance_mode','normal');
+      iina.preferences.sync();
+    }
+  }
+
+  function performanceMode() {
+    return iina.preferences.get('performance_mode')==='high' ? 'high' : 'normal';
+  }
+
+  function performanceAvailable() {
+    return engineState==='ready' && bridgeRevision===BRIDGE_REVISION;
+  }
+
   function playbackMode() {
-    const mode=iina.preferences.get('playback_mode');
-    if (mode==='fast' || mode==='smooth' || mode==='legacy') return mode;
-    return iina.preferences.get('original_first_preview')===true ? 'fast' : 'legacy';
+    return bridgeRevision===BRIDGE_REVISION ? 'fast' : 'legacy';
   }
 
   function appliedPlaybackMode() {
@@ -656,11 +671,12 @@ try{
         preparedVideoSeconds:scope==='motion'&&native?preparedVideoSeconds(source):null,
         drops:scope?metrics.drops:null,
         decoderDrops:scope?metrics.decoder_drops:null,
-        displayFPS:metrics.display_fps, bridgeRevision, reportState, reportReady:!!reportPath,
+        displayFPS:metrics.display_fps, bridgeRevision:bridgeRevision===BRIDGE_REVISION ? ENGINE_DISPLAY_VERSION : bridgeRevision, reportState, reportReady:!!reportPath,
         engineState, releaseState, linkError, checking,
         canReport:!reporting, shortcutStatus,
         autoStart:iina.preferences.get('auto_start_60fps')!==false,
-        playbackMode:playbackMode(), activePlaybackMode:appliedPlaybackMode(),
+        performanceMode:performanceMode(), performanceAvailable:performanceAvailable(),
+        activePerformanceMode:native?.performance ?? (loaded?'legacy':null),
         videoSupply:native?.indexed ? (native.confirmed?'indexed_matroska':'original') :
           native ? 'bounded_windows' : loaded ? 'hls' : null,
         shortcutLabel:configuredShortcutLabel(),
@@ -720,9 +736,13 @@ try{
       unsupported_tracks: '현재 영상·음성 트랙 구성이나 픽셀 형식을 지원하지 않습니다.',
       unsupported_fps: (sourceInfo?.fps ? '원본 ' + Number(sourceInfo.fps.toFixed(3)) + ' fps · ' : '') +
         '45 fps 이상의 일정한 프레임률은 원본으로 재생합니다.',
-      unsupported_codec: 'H.264 또는 HEVC 영상이 필요합니다.',
-      unsupported_pixel_format: 'HDR 또는 10비트 영상은 원본으로 재생합니다. 8비트 SDR 4:2:0 영상을 지원합니다.',
-      unsupported_resolution: '가로 640~3840, 세로 360~2160픽셀 영상을 지원합니다.',
+      unsupported_codec: 'H.264, HEVC 또는 지원 조건의 AV1·VP9 영상이 필요합니다.',
+      unsupported_pixel_format: sourceInfo?.codec==='av1'
+        ? 'AV1 보간은 BT.709 제한 범위의 8비트 SDR 4:2:0 영상을 지원합니다.'
+        : '지원하지 않는 비트 심도, 픽셀 형식 또는 색 범위입니다. 원본으로 재생합니다.',
+      unsupported_hdr: '이 HDR 형식은 보간을 지원하지 않아 원본으로 재생합니다.',
+      unsupported_performance: '60fps 보간 준비가 재생 속도를 따라가지 못해 원본으로 재생합니다.',
+      unsupported_resolution: '원본의 픽셀 수 또는 영상 크기가 보간 지원 범위를 벗어났습니다. 원본으로 재생합니다.',
       missing_audio: '보간에 사용할 내장 음성 트랙이 없습니다.',
       audio_selection_unavailable: '선택한 내장 음성 트랙을 확인할 수 없습니다. 다른 음성 트랙을 선택한 뒤 다시 시도해 주세요.',
       audio_selection_changed: '준비 중 음성 트랙이 바뀌었습니다. 60fps를 다시 켜 주세요.',
@@ -796,16 +816,19 @@ try{
             name=>!utils.fileInPath(utils.resolvePath(RUNTIME+name)))) throw Error('bridge_incomplete');
       compatible = true;
       engineState = bridgeRevision===BRIDGE_REVISION ? 'ready' : 'outdated';
+      if (performanceAvailable()) initializePerformanceMode();
       engineError = null;
       bridgeProblem = '';
       if (drainingSession && (data.status === 'not_running' || data.session !== drainingSession)) drainingSession = null;
       const owner=loaded || native;
       foreign = data.status !== 'not_running' && data.session !== drainingSession && (!owner || data.session !== owner.id);
+      const keepDisplayFallback = !foreign && phase==='source_rate' && lastError==='display_sync_unstable';
       if (loaded && (data.session !== loaded.id || data.status !== 'running')) {
         await stopPlayback('보조 엔진이 재생 중에 종료됐습니다.');
       } else if (native && (data.session !== native.id || data.status !== 'running')) {
         scheduleNativeDisconnect();
-      } else if (!owner && phase!=='finished' && (recovered || (phase !== 'failed' && phase !== 'unsupported'))) {
+      } else if (!owner && !keepDisplayFallback && phase!=='finished' &&
+                 (recovered || (phase !== 'failed' && phase !== 'unsupported'))) {
         update(foreign ? 'in_use' : 'idle', foreign ? '다른 창에서 보간을 사용 중입니다.' :
           installed ? '원본 재생 중 60fps 보간을 켤 수 있습니다.' : '보조 엔진을 설치해 주세요.');
       }
@@ -1107,15 +1130,20 @@ try{
   const REBASE_EXTERNAL='file-local-options/rebase-start-time';
   const FAST_VIDEO_SYNC='file-local-options/video-sync';
 
-  function fastVideoSyncEligible(speed) {
-    if (speed!==1) return false;
+  function fixed60Display(display) {
+    return Number.isFinite(display) &&
+      (Math.abs(display-60)<=.025 || Math.abs(display-60000/1001)<=.025);
+  }
+
+  function fastVideoSyncEligible(session, speed) {
+    if (speed!==1 || readMpvValue('current-vo')!=='libmpv') return false;
     const display=readMpvValue('display-fps');
-    return Number.isFinite(display) && Math.abs(display-120)<=.6 &&
-      readMpvValue('current-vo')==='libmpv';
+    return session.fixed60 ? fixed60Display(display) :
+      Number.isFinite(display) && Math.abs(display-120)<=.6;
   }
 
   function applyFastVideoSync(session, speed) {
-    if (session.mode!=='fast' || session.fastVideoSync || !fastVideoSyncEligible(speed) ||
+    if (session.mode!=='fast' || session.fastVideoSync || !fastVideoSyncEligible(session,speed) ||
         mpv.getString(FAST_VIDEO_SYNC)!=='audio') return false;
     mpv.set(FAST_VIDEO_SYNC,'display-resample');
     session.fastVideoSync=mpv.getString(FAST_VIDEO_SYNC)==='display-resample';
@@ -1128,6 +1156,24 @@ try{
     if (fileReady && !playerShutDown && matches(session.path) &&
         mpv.getString(FAST_VIDEO_SYNC)==='display-resample') mpv.set(FAST_VIDEO_SYNC,'audio');
     session.fastVideoSync=false;
+    session.fastDisplaySample=null;
+  }
+
+  function fastDisplaySyncUnstable(session) {
+    const track=session.window.track;
+    const previous=session.fastDisplaySample;
+    const nominal=readNumberSafe('display-fps');
+    const observed=readNumberSafe('estimated-display-fps');
+    const drops=readNumberSafe('frame-drop-count');
+    // IINA can retain the previous nominal rate after a display mode change.
+    // Require a measured mismatch and increasing drops on the same track.
+    const mismatch=nominal>0 && observed>0 &&
+      (observed<nominal*.95 || session.fixed60 && observed>nominal*1.05);
+    const struggling=previous?.track===track && previous.drops!==null && drops!==null &&
+      drops-previous.drops>=2;
+    const count=mismatch && struggling ? previous.count+1 : 0;
+    session.fastDisplaySample={track,drops,count};
+    return count>=2;
   }
 
   function addTimedVideo(file) {
@@ -1332,6 +1378,12 @@ try{
     try { status=JSON.parse(iina.file.read(session.folder+'indexed-status.json')); } catch (_) {}
     const same=status?.epoch===session.epoch && Array.isArray(status.ready) && Array.isArray(status.sent);
     const index=Math.floor(now.pos/2);
+    if (same && (status.errors?.[index]==='unsupported_performance' ||
+                 status.errors?.[index+1]==='unsupported_performance')) {
+      const code='unsupported_performance';
+      stopNative('engine_unavailable',failure(Error(code)),code);
+      return;
+    }
     if (!session.window) {
       if (state.tail && now.pos<session.duration-6) state.tail=false;
       if (seeking || cacheWait || !same || time<session.retryAt || state.tail ||
@@ -1496,6 +1548,8 @@ try{
     drainingSession=session.id;
     if (reason==='completed') {
       update('finished','원본 재생을 마쳤습니다.');
+    } else if (reason==='display_sync_unstable') {
+      update('source_rate',notice);
     } else {
       update(notice ? (unsupportedMedia(code)?'unsupported':'failed') : 'idle', notice || '원본 재생 중');
     }
@@ -1640,7 +1694,17 @@ try{
     if (finishNativeAtEOF(session)) return;
     const now=capture();
     if (!now || session.seekRestorePending) return;
-    if (session.fastVideoSync && !fastVideoSyncEligible(now.speed)) restoreFastVideoSync(session);
+    if (session.fastVideoSync) {
+      const nominal=readNumberSafe('display-fps');
+      const target=session.fixed60 ? 60 : 120;
+      // A move between 120 Hz screens may briefly report about 119.3 Hz.
+      // The narrower entry test does not apply to already-owned sync.
+      if (now.speed===1 && nominal>0 && Math.abs(nominal-target)>target*.05) {
+        stopNative('display_sync_unstable','화면 동기가 불안정해 원본으로 재생합니다.');
+        return;
+      }
+      if (now.speed!==1) restoreFastVideoSync(session);
+    }
     if (session.retainedSeek) {
       const {position,at}=session.retainedSeek;
       const elapsed=(Date.now()-at)/1000;
@@ -1664,6 +1728,7 @@ try{
       }
     }
     if (readFlagSafe('seeking')===true) {
+      session.fastDisplaySample=null;
       try { writeNativeCursor(session,now,true,session.mode==='smooth' ? 'seeking' : null); } catch (_) {}
       return;
     }
@@ -1673,6 +1738,7 @@ try{
       session.cacheWait=cacheWait;
     }
     if (cacheWait) {
+      session.fastDisplaySample=null;
       if (session.mode==='smooth') {
         resetNativeAdmission(session,3);
         if (!restoreNativeTrack(session,'cache_wait')) {
@@ -1703,6 +1769,15 @@ try{
       stopNative('track_changed');
       return;
     }
+    if (session.fastVideoSync && session.confirmed && session.window && !now.paused &&
+        readFlagSafe('display-sync-active')===true) {
+      if (fastDisplaySyncUnstable(session)) {
+        stopNative('display_sync_unstable','화면 동기가 불안정해 원본으로 재생합니다.');
+        return;
+      }
+    } else {
+      session.fastDisplaySample=null;
+    }
     if (session.window && (position<session.window.from_s ||
         position+Math.max(NATIVE_TAIL_S,now.speed*.5)>=session.window.until_s)) {
       restoreNativeTrack(session,'runway_end');
@@ -1715,8 +1790,8 @@ try{
       const status=JSON.parse(iina.file.read(session.folder+'window-status.json'));
       if (status.state==='unavailable' || status.state==='stopped') {
         const code=status.error;
-        stopNative('engine_unavailable',Object.hasOwn(TIMELINE_ERRORS,code) ?
-          TIMELINE_ERRORS[code] : '보간을 준비할 수 없어 원본으로 재생합니다.',code);
+        stopNative('engine_unavailable',code==='unsupported_performance' ? failure(Error(code)) :
+          (TIMELINE_ERRORS[code] || '보간을 준비할 수 없어 원본으로 재생합니다.'),code);
         return;
       }
       if (status.state==='ready' && nativeMetrics.first_ready_ms===undefined) {
@@ -1796,7 +1871,13 @@ try{
       }
       const began=Date.now();
       recordNativeEvent('select_begin');
+      const syncRequired=session.fixed60 && now.speed===1 && mpv.getString(FAST_VIDEO_SYNC)==='audio';
       const syncApplied=applyFastVideoSync(session,now.speed);
+      if (syncRequired && !syncApplied && !session.fastVideoSync) {
+        removeNativeVideo(track.id);
+        stopNative('display_sync_unstable','화면 동기를 확인할 수 없어 원본으로 재생합니다.');
+        return;
+      }
       try { mpv.set('vid',String(track.id)); }
       finally { if (syncApplied && selectedVideoID()!==track.id) restoreFastVideoSync(session); }
       recordNativeEvent('select_return');
@@ -1852,8 +1933,11 @@ try{
     }
     const currentEngine=bridgeRevision===BRIDGE_REVISION;
     const mode=playbackMode();
-    const indexed=mode==='smooth' && indexedAvailable;
+    const performance=currentEngine ? performanceMode() : null;
+    const requestIndexed=mode==='smooth' && indexedAvailable;
     const originalFirst=mode!=='legacy';
+    // Capture the startup mode before preparing or attaching an external track.
+    const fixed60=originalFirst && fixed60Display(readMpvValue('display-fps'));
     if (originalFirst && !currentEngine) {
       const label=mode==='smooth' ? '부드러운 재생 우선' : '빠른 보간 우선';
       failPlayback(label+' 방식에는 보간 엔진 '+BRIDGE_REVISION+'이 필요합니다.');
@@ -1876,8 +1960,9 @@ try{
       if (audioStream !== null) args.push('--audio-stream-index',String(audioStream));
       if (originalFirst) args.push('--original-first');
       else if (currentEngine && iina.preferences.get('adaptive_fps_preview')===true) args.push('--adaptive-fps');
+      if (performance==='high') args.push('--high-performance');
       if (mode==='smooth') args.push('--smooth-playback');
-      if (indexed) args.push('--indexed-video');
+      if (requestIndexed) args.push('--indexed-video');
       const data = await command('start', args);
       request.engineReady=true;
       const bridgeReadyAt=Date.now();
@@ -1889,7 +1974,9 @@ try{
         return;
       }
       if (originalFirst) {
-        if (data.presentation!==(indexed?'indexed_track':'native_track') || data.session!==request.id ||
+        const indexed=data.presentation==='indexed_track';
+        const expectedIndexed=requestIndexed || (mode==='fast' && indexedAvailable && data.media?.timeline==='pts');
+        if (data.presentation!==(expectedIndexed?'indexed_track':'native_track') || data.session!==request.id ||
             !Number.isFinite(data.duration_s) || !matches(initialURL)) throw Error('bridge_response_invalid');
         if (indexed && (!INDEXED_STREAM.test(String(data.url)) ||
             !Number.isFinite(data.source_duration_s))) throw Error('bridge_response_invalid');
@@ -1897,7 +1984,7 @@ try{
         if (!Number.isSafeInteger(originalTrack) || originalTrack<=0) throw Error('unsupported_tracks');
         const folder=localPath(utils.resolvePath(BRIDGE_HOME+'sessions/'+request.id+'/'));
         if (!folder) throw Error('bridge_response_invalid');
-        native={mode,id:request.id,path:original.path,originalTrack,folder:folder.replace(/\/+$/,'')+'/',
+        native={mode,performance,fixed60,id:request.id,path:original.path,originalTrack,folder:folder.replace(/\/+$/,'')+'/',
           cursor:'@data/motion-cursor-'+request.id+'.json',
           duration:data.duration_s,began:request.began,epoch:0,seekAt:null,published:0,
           window:null,confirmed:false,failedSwitches:0,retryAt:0,repairTarget:null};
@@ -1913,6 +2000,13 @@ try{
         update('source_rate','원본 재생 중 · 보간 준비 중');
         const session=native;
         if (mode==='smooth') resetNativeAdmission(session,2);
+        // Start the heartbeat as soon as the ready response is accepted.
+        if (indexed) {
+          const now=capture();
+          if (now && now.pos<session.duration) {
+            try { writeIndexedCursor(session,now,readFlagSafe('seeking')===true); } catch (_) {}
+          }
+        }
         session.timer=setInterval(()=>nativeTick(session),NATIVE_POLL_MS);
         return;
       }
@@ -2144,9 +2238,9 @@ try{
         iina.preferences.sync();
         publish();
         break;
-      case 'set_playback_mode':
-        if (!['fast','smooth','legacy'].includes(data.value)) break;
-        iina.preferences.set('playback_mode',data.value);
+      case 'set_performance':
+        if (!performanceAvailable() || !['normal','high'].includes(data.value)) break;
+        iina.preferences.set('performance_mode',data.value);
         iina.preferences.sync();
         publish();
         break;
@@ -2216,11 +2310,11 @@ try{
   }
 
   function writePluginReport() {
-    const allowedPlaybackErrors=['unsupported_fps','unsupported_codec','unsupported_tracks','unsupported_pixel_format',
+    const allowedPlaybackErrors=['unsupported_fps','unsupported_codec','unsupported_tracks','unsupported_pixel_format','unsupported_hdr','unsupported_performance',
       'unsupported_resolution','unsupported_cadence','unsupported_duration','missing_audio',
       'audio_selection_unavailable','load_timeout','loopback_unavailable','player_closed','bridge_not_installed',
       'python_missing','bridge_response_invalid','bridge_version_mismatch','vsscript_python_config','python_dependency',
-      'ffms2_plugin','mvtools_encoding',...Object.keys(TIMELINE_ERRORS)];
+      'ffms2_plugin','mvtools_encoding','display_sync_unstable',...Object.keys(TIMELINE_ERRORS)];
     const report={
       schema:1, report_type:'plugin_only', plugin_version:VERSION,
       expected_engine_revision:BRIDGE_REVISION, detected_engine_revision:bridgeRevision||'미수집',
@@ -2268,12 +2362,18 @@ try{
           if(!folder)throw reportFailure('report_destination','destination');
           const scope=metricScope();
           const player=scope?playbackDiagnostics():{};
+          const picture=scope?readMpvValue('video-params'):null;
+          if(picture)player.video_format={width:picture.w,height:picture.h,
+            pixel_format:picture.pixelformat,bit_depth:picture['component-depth'],
+            matrix:picture.colormatrix,primaries:picture.primaries,transfer:picture.gamma,range:picture.colorlevels};
           if (native?.confirmed && scope==='motion') {
             delete player.cache_s;
             player.prepared_video_s=preparedVideoSeconds(capture());
           }
           const client={version:VERSION,phase,phases,media:sourceInfo,player,selected_policy:playbackMode(),
-            applied_policy:appliedPlaybackMode(),video_supply:native?.indexed ?
+            applied_policy:appliedPlaybackMode(),performance_mode:performanceAvailable()?performanceMode():null,
+            active_performance_mode:native?.performance,
+            video_supply:native?.indexed ?
               (native.confirmed?'indexed_matroska':'original') : null,
             player_scope:scope,error:lastError,report_error:lastReportError(),
             seeks:seekHistory,seekTotals,startup:startupTiming,nativeTrack:nativeMetrics,

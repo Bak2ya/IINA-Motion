@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""IINA Motion experiment 2D R3: lazy 32-second audio windows, guided seek diagnostics.
-
-No IINA.app, plugin, Homebrew or macOS preferences modifications.
-Local HLS VOD experiment; all original files are read-only.
-"""
+"""MVTools segment generation and local stream handling."""
 from __future__ import annotations
 import argparse
 import collections
@@ -24,6 +20,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from resource_budget import LEGACY_RAW_LIMIT, ResourceBusy, cfr_payload_bound
 from frame_timeline import RAW_LIMIT, RENDER_SCRIPT, TimelineError, constant_spacing, decoded_clock
 
 SEGMENT_SECONDS = 4
@@ -44,13 +41,16 @@ if flow.num_frames < first+need:
 core.std.Trim(flow,first=first,length=need).set_output()
 '''
 
-RAW_INPUT_LIMIT = 384 * 1024 * 1024
+RAW_INPUT_LIMIT = LEGACY_RAW_LIMIT
 RAW_INPUT_SCRIPT = """import ctypes
 import sys
 import time
 data=sys.stdin.buffer
 header=data.readline(512).split()
-if not header or header[0]!=b'YUV4MPEG2' or b'C420jpeg' not in header or b'XCOLORRANGE=FULL' in header:
+# These 8-bit planar variants share the same byte layout. Siting is carried
+# separately to the encoder; copying the planes does not shift chroma samples.
+if (not header or header[0]!=b'YUV4MPEG2' or not {b'C420jpeg',b'C420mpeg2',b'C420paldv'}.intersection(header)
+        or (b'XCOLORRANGE=FULL' in header) != globals().get('SOURCE_FULL_RANGE', False)):
     raise RuntimeError('Unexpected raw YUV420 header')
 fields={part[:1]:part[1:] for part in header[1:]}
 w=int(fields[b'W'])
@@ -68,7 +68,7 @@ while marker:=data.readline(512):
     frames.append(payload)
 if not frames:
     raise RuntimeError('Empty raw clip')
-print('MOTION_RAW_INPUT_READY',time.monotonic(),file=sys.stderr,flush=True)
+print('MOTION_RAW_INPUT_READY',time.monotonic(),len(frames)*size,file=sys.stderr,flush=True)
 
 source=core.std.BlankClip(width=w,height=h,format=vs.YUV420P8,
                          length=len(frames),fpsnum=FPS_NUM,fpsden=FPS_DEN)
@@ -89,6 +89,57 @@ def select_frame(n,f):
     return output
 
 source=core.std.ModifyFrame(source,clips=source,selector=select_frame)"""
+CFR_OWNED_INPUT_SCRIPT = """# Embedded into a bounded worker. FFmpeg writes planar, little-endian Y4M.
+import ctypes
+import sys
+import time
+
+data = sys.stdin.buffer
+header = data.readline(512).split()
+tags = {part[:1]: part[1:] for part in header[1:]}
+expected = b'420p10'
+w, h = int(tags[b'W']), int(tags[b'H'])
+if (header[0] != b'YUV4MPEG2' or tags[b'C'] != expected or
+        (w, h) != EXPECTED_SHAPE or (b'XCOLORRANGE=FULL' in header) != SOURCE_FULL_RANGE):
+    raise ValueError('unexpected planar input')
+if min(w, h) < 2 or w % 2 or h % 2:
+    raise ValueError('invalid plane geometry')
+fmt = vs.YUV420P10
+blank = core.std.BlankClip(width=w, height=h, format=fmt, length=1,
+                           fpsnum=FPS_NUM, fpsden=FPS_DEN)
+template = blank.get_frame(0)
+sizes = [(w * 2, h), (w, h // 2),
+         (w, h // 2)]
+allocated = sum(template.get_stride(p) * rows for p, (_, rows) in enumerate(sizes))
+frames = []
+while marker := data.readline(512):
+    if marker != b'FRAME\\n' or (len(frames) + 1) * allocated > RAW_INPUT_LIMIT:
+        raise ValueError('invalid or oversized raw clip')
+    frame = template.copy()
+    for p, (width, rows) in enumerate(sizes):
+        ptr = frame.get_write_ptr(p).value
+        stride = frame.get_stride(p)
+        if stride < width or stride != template.get_stride(p):
+            raise ValueError('unexpected plane stride')
+        spans = [(ptr, width * rows)] if stride == width else (
+            (ptr + y * stride, width) for y in range(rows))
+        for addr, size in spans:
+            buf = (ctypes.c_ubyte * size).from_address(addr)
+            if data.readinto(buf) != size:
+                raise EOFError('incomplete frame')
+    frames.append(frame)
+if not frames:
+    raise ValueError('empty input')
+print('MOTION_RAW_INPUT_READY', time.monotonic(), allocated * len(frames),
+      file=sys.stderr, flush=True)
+source = core.std.BlankClip(clip=blank, length=len(frames))
+def select_owned(n, f):
+    return frames[n]
+source = core.std.ModifyFrame(source, clips=source, selector=select_owned)
+"""
+CFR_TEN_BIT_SCRIPT = VIRTUAL_SCRIPT.replace(
+    'source=core.ffms2.Source(source=SOURCE, cache=False)', CFR_OWNED_INPUT_SCRIPT)
+
 RAW_VIRTUAL_SCRIPT = VIRTUAL_SCRIPT.replace('source=core.ffms2.Source(source=SOURCE, cache=False)',RAW_INPUT_SCRIPT)
 
 
@@ -102,19 +153,9 @@ def found(n):
             return c
     return None
 
-def choose():
-    p = subprocess.run(['osascript', '-e',
-        'POSIX path of (choose file with prompt "실험 2D: 장편 1080p 보간용 NAS 원본 영상 선택")'],
-        text=True, capture_output=True, timeout=150)
-    if p.returncode:
-        if '-128' in p.stderr or 'cancel' in p.stderr.lower():
-            return None
-        raise RuntimeError('파일 선택 오류: '+p.stderr[-300:])
-    return Path(p.stdout.strip())
-
 def analyze(ffprobe, source):
     r = subprocess.run([ffprobe,'-v','error','-show_entries',
-        'format=duration:stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,time_base,pix_fmt,color_transfer,sample_aspect_ratio,duration:stream_side_data=rotation:stream_disposition=attached_pic',
+        'format=duration:stream=index,codec_type,codec_name,profile,width,height,avg_frame_rate,r_frame_rate,time_base,pix_fmt,color_transfer,color_primaries,color_space,color_range,chroma_location,sample_aspect_ratio,duration:stream_tags=alpha_mode,ALPHA_MODE:stream_side_data=rotation,side_data_type:stream_disposition=attached_pic',
         '-of','json',str(source)], capture_output=True, text=True, timeout=60)
     if r.returncode:
         raise RuntimeError('원본 분석 실패: '+r.stderr[-700:])
@@ -149,23 +190,40 @@ class ObsoletePrewarm(Exception):
     pass
 
 
+class PerformanceLimit(RuntimeError):
+    def __init__(self):
+        super().__init__('unsupported_performance')
+
+
 class SegmentRequestCancelled(Exception):
     pass
 
 
 class SegmentEngine:
-    def __init__(self,source,root,ffmpeg,ffprobe,vspipe,env,fps,origin,duration,audio,width=960,cache_mib=256,budget=420,seek_strategy="fast",mock_video=False):
-        self.mock_video=mock_video
+    def __init__(self,source,root,ffmpeg,ffprobe,vspipe,env,fps,origin,duration,audio,width=960,cache_mib=256,budget=420,seek_strategy="fast"):
         self.raw_height=None
+        self.resources=None
         self.raw_slot=threading.Lock()
         self.request_context=threading.local()
         self.pts_video=False
         self.verify_cfr=False
+        self.allow_pts_repair=True
+        self.motion_color_args=()
+        self.motion_color_filter=''
+        self.source_full_range=False
+        self.motion_pixel_format='yuv420p'
+        self.require_realtime=False
+        self.require_owned_input=False
+        self.fixed_plan=False
+        self.slow_motion_run=0
+        self.last_motion_index=None
         self.pts_counts=collections.Counter()
         # Optional diagnostic overlay. Disabled for all historical experiments.
         self.fast_marker=False
         self.source=source;self.root=root;self.ffmpeg=ffmpeg;self.ffprobe=ffprobe;self.vspipe=vspipe
         self.env=env; self.fps=fps;self.origin=origin;self.duration=duration;self.audio=audio;self.width=width
+        self.video_filter=f'scale={width}:-2:flags=fast_bilinear,format=yuv420p'
+        self.pts_video_filter=f'scale={width}:-2:flags=fast_bilinear:out_range=tv,format=yuv420p'
         self.count=math.ceil(duration/SEGMENT_SECONDS)
         self.locks=[threading.Lock() for _ in range(self.count)]
         self.sem=threading.Semaphore(2)
@@ -192,6 +250,28 @@ class SegmentEngine:
         self.re_encodes=0
         self.evictions=0
         self.budget_exceeded=0
+
+    def preserve_dimensions(self, width, height, *, full_range=False, ten_bit=False):
+        if self.width != width or width%2 or height%2:
+            raise RuntimeError('bridge_unsupported_resolution')
+        self.source_full_range=full_range
+        self.motion_pixel_format='yuv420p10le' if ten_bit else 'yuv420p'
+        self.video_filter=f'format={self.motion_pixel_format}'
+        if full_range:
+            self.video_filter=('scale=iw:ih:flags=fast_bilinear:in_range=pc:out_range=pc,'
+                               f'{self.video_filter},setparams=range=full')
+        self.pts_video_filter=self.video_filter
+
+    def check_motion_throughput(self,index,length,elapsed):
+        if not self.require_realtime or length<1.5:
+            return
+        if self.last_motion_index != index-1 or elapsed<length:
+            self.slow_motion_run=0
+        self.last_motion_index=index
+        if elapsed>=length:
+            self.slow_motion_run+=1
+        if self.slow_motion_run>=3:
+            raise PerformanceLimit()
 
     def playlist(self):
         lines=['#EXTM3U','#EXT-X-VERSION:3','#EXT-X-TARGETDURATION:4',
@@ -285,6 +365,11 @@ class SegmentEngine:
     def check_encode_admission(self, index, source):
         pass
 
+    def video_claim(self, route, payload=0):
+        if self.resources is None:
+            return contextlib.nullcontext()
+        return self.resources.claim(route, payload)
+
     def enable_raw_input(self, source_width, source_height):
         try:
             total_memory=os.sysconf('SC_PHYS_PAGES')*os.sysconf('SC_PAGE_SIZE')
@@ -322,8 +407,10 @@ class SegmentEngine:
                                    for name in ('decode.log','vspipe.log','mux.log'))
                 raise RuntimeError(f'Decode={decode_rc}, VSPipe={vs_rc}, FFmpeg={mux_rc}: {message}')
             if decode_args:
-                match=re.search(r'MOTION_RAW_INPUT_READY ([0-9.]+)',(work/'vspipe.log').read_text(errors='replace'))
+                match=re.search(r'MOTION_RAW_INPUT_READY ([0-9.]+) ([0-9]+)',(work/'vspipe.log').read_text(errors='replace'))
                 if match:
+                    if self.resources is not None:
+                        self.resources.record_payload(int(match[2]))
                     self.record_work_stage('pipe_decode',max(0,float(match[1])-start))
                     self.record_work_stage('mvtools_h264',max(0,time.monotonic()-float(match[1])))
             else:
@@ -338,10 +425,11 @@ class SegmentEngine:
                 self.unregister(proc)
 
     def motion_mux(self, output, start, length):
+        filter_args=['-vf',self.motion_color_filter] if self.motion_color_filter else []
         return [self.ffmpeg,'-hide_banner','-nostdin','-y','-v','error',
                 '-f','yuv4mpegpipe','-i','pipe:0','-map','0:v:0',
-                '-an','-c:v','libx264','-preset','ultrafast','-tune','zerolatency',
-                '-crf','25','-pix_fmt','yuv420p','-fps_mode','cfr','-r','60',
+                '-an',*filter_args,'-c:v','libx264','-preset','ultrafast','-tune','zerolatency',
+                '-crf','25','-pix_fmt',self.motion_pixel_format,*self.motion_color_args,'-fps_mode','cfr','-r','60',
                 '-g','120','-keyint_min','120','-sc_threshold','0',
                 '-frames:v',str(round(length*60)),
                 '-output_ts_offset',f'{start:.3f}',
@@ -354,7 +442,7 @@ class SegmentEngine:
         decode_start = max(0, absolute - 0.28)
         decode_end = absolute + length + 0.12
         filters = (f'trim=start={decode_start:.6f}:end={decode_end:.6f},'
-                   f'scale={self.width}:-2:flags=fast_bilinear:out_range=tv,format=yuv420p,'
+                   f'{self.pts_video_filter},'
                    'sidedata=mode=delete,showinfo=checksum=0,setsar=1,settb=1/60,setpts=N')
         decoder = [self.ffmpeg,'-hide_banner','-nostdin','-nostats','-v','info','-debug_ts',
                    '-xerror','-ss',f'{decode_start:.6f}','-copyts','-start_at_zero','-i',str(self.source),
@@ -366,11 +454,15 @@ class SegmentEngine:
             'from frame_timeline import FLOW_STEPS, decoded_clock, output_plan\n'
             'core=vs.core\ncore.num_threads=min(12,core.num_threads)\ncore.max_cache_size=384\n'
             f'FPS_NUM=60\nFPS_DEN=1\nRAW_INPUT_LIMIT={RAW_LIMIT}\n'
+            f'SOURCE_FULL_RANGE={self.source_full_range!r}\n'
             f'DECODE_LOG={str(work/"decode.log")!r}\nFIRST={round(absolute*60)}\n'
             f'COUNT={round(length*60)}\nFINAL={start+length>=self.duration-0.001!r}\n'
             + RAW_INPUT_SCRIPT + '\n' + RENDER_SCRIPT, encoding='utf-8')
         try:
-            self.run_motion_pipeline(work, script, self.motion_mux(output,start,length), decoder)
+            with self.video_claim('pts', RAW_LIMIT):
+                self.run_motion_pipeline(work, script, self.motion_mux(output,start,length), decoder)
+        except ResourceBusy:
+            raise
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             diagnostics=(work/'vspipe.log').read_text(errors='replace')
             if reason:=re.search(r'(timeline_(?:invalid_pts|missing_coverage|unsafe_gap|resource_limit))\b',diagnostics):
@@ -387,7 +479,7 @@ class SegmentEngine:
 
     def process_segment(self,i,source="http"):
         if not 0<=i<self.count:raise ValueError('잘못된 구간')
-        mode='mock_duplicate' if self.mock_video else self.preferred_mode(i)
+        mode=self.preferred_mode(i)
         with self.guard:
             if source=='http': self.requests[i]+=1
             self.request_events.append({'at_s':round(time.monotonic()-self.started,2),
@@ -396,7 +488,7 @@ class SegmentEngine:
         with self.locks[i]:
             with self.guard:
                 old_mode=self.segment_modes.get(i)
-                if output.is_file() and (old_mode in ('mvtools','mock_duplicate') or mode=='fast_seek_duplicate'):
+                if output.is_file() and (old_mode=='mvtools' or mode=='fast_seek_duplicate'):
                     self.cache_hits+=1
                     self.lru.pop(i,None)
                     self.lru[i]=time.monotonic()
@@ -422,10 +514,12 @@ class SegmentEngine:
                 t0=time.monotonic()
                 try:
                     tmp=work/'out.ts'
-                    if mode in ('fast_seek_duplicate','mock_duplicate'):
+                    if mode=='fast_seek_duplicate':
                         # Only for deliberately selected seek diagnostic or labeled synthetic smoke test. Produces
                         # source-duplicate 60fps; NEVER claim this is interpolation.
-                        vf=f'scale={self.width}:-2:flags=fast_bilinear,fps=60,format=yuv420p'
+                        vf=self.video_filter+',fps=60'
+                        if self.motion_color_filter:
+                            vf+=','+self.motion_color_filter
                         if self.fast_marker:
                             # Pure FFmpeg filters (no font / drawtext dependency): a
                             # magenta F-shaped stamp on every duplicated-frame segment.
@@ -439,19 +533,20 @@ class SegmentEngine:
                              '-t',f'{length:.5f}','-map','0:v:0','-an',
                              '-vf',vf,
                              '-c:v','libx264','-preset','ultrafast','-tune','zerolatency',
-                             '-crf','25','-pix_fmt','yuv420p',
+                             '-crf','25','-pix_fmt',self.motion_pixel_format,*self.motion_color_args,
                              '-g','120','-keyint_min','120','-sc_threshold','0',
                              '-frames:v',str(round(length*60)),
                              '-output_ts_offset',f'{start_rel:.3f}',
                              '-muxdelay','0','-muxpreload','0','-f','mpegts',str(tmp)]
-                        self.run(cmd,errlog,timeout=90)
+                        with self.video_claim('duplicate'):
+                            self.run(cmd,errlog,timeout=90)
                     elif self.pts_video:
                         self.render_pts_segment(work,tmp,start_rel,length)
                     else:
                         decode_start=abs_start-preroll
                         decode_length=length+preroll+1.0
                         clip=work/'source.ffv1.mkv'
-                        filters=f'scale={self.width}:-2:flags=fast_bilinear,format=yuv420p'
+                        filters=self.video_filter
                         if self.verify_cfr:
                             filters='showinfo=checksum=0,'+filters
                         trace=['-v','info','-debug_ts'] if self.verify_cfr else ['-v','error']
@@ -465,39 +560,75 @@ class SegmentEngine:
                                 f'PRE_ROLL={preroll!r}\nDURATION={length!r}\n')
                         ff=self.motion_mux(tmp,start_rel,length)
                         raw_height=self.raw_height
-                        expected=(math.ceil(decode_length*float(self.fps))+2)*self.width*(raw_height or 0)*3//2
+                        expected = (cfr_payload_bound(self.width, raw_height-2, self.fps,
+                                                      f'{decode_length:.5f}') if raw_height else 0)
+                        ten_bit = self.motion_pixel_format == 'yuv420p10le'
+                        if raw_height and ten_bit:
+                            # Stride rounded separately for each 16-bit plane.
+                            row_y = ((self.width * 2 + 63) // 64) * 64
+                            row_uv = ((self.width + 63) // 64) * 64
+                            rows = raw_height - 2
+                            expected = (row_y + row_uv) * rows * (math.ceil(self.fps * Fraction(f'{decode_length:.5f}')) + 2)
+                        max_raw = self.resources.raw_limit if self.resources is not None else RAW_INPUT_LIMIT
+                        if self.resources is not None:
+                            self.resources.record_cfr_quote(expected)
                         raw_ready=False
-                        if raw_height and expected<=RAW_INPUT_LIMIT and self.raw_slot.acquire(blocking=False):
+                        if raw_height and expected<=max_raw and self.raw_slot.acquire(blocking=False):
                             try:
-                                script.write_text(prefix+f'RAW_INPUT_LIMIT={RAW_INPUT_LIMIT}\n'+RAW_VIRTUAL_SCRIPT,
-                                                  encoding='utf-8')
-                                self.run_motion_pipeline(work,script,ff,[*pre,'-f','yuv4mpegpipe','-'])
-                                raw_ready=tmp.is_file() and tmp.stat().st_size>=512
-                            except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                                with self.video_claim('raw_10bit' if ten_bit else 'cfr_raw',expected):
+                                    raw_limit = expected if self.resources is not None and self.resources.enforced else RAW_INPUT_LIMIT
+                                    shape = f'EXPECTED_SHAPE={(self.width, raw_height - 2)!r}\n' if ten_bit else ''
+                                    body = CFR_TEN_BIT_SCRIPT if ten_bit else RAW_VIRTUAL_SCRIPT
+                                    script.write_text(prefix+f'RAW_INPUT_LIMIT={raw_limit}\n'+shape+
+                                                      f'SOURCE_FULL_RANGE={self.source_full_range!r}\n'+body,
+                                                      encoding='utf-8')
+                                    strict = ['-strict','-1'] if ten_bit else []
+                                    self.run_motion_pipeline(work,script,ff,[*pre,*strict,'-f','yuv4mpegpipe','-'])
+                                    raw_ready=tmp.is_file() and tmp.stat().st_size>=512
+                            except ResourceBusy:
+                                pass
+                            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                                 if self.stop.is_set():
                                     raise
-                                self.raw_height=None
+                                if 'oversized raw clip' not in str(error):
+                                    self.raw_height=None
                                 self.record_work_stage('raw_fallback',0)
                             finally:
                                 self.raw_slot.release()
                         if not raw_ready:
+                            if self.require_owned_input:
+                                if not raw_height or expected > max_raw or self.raw_height is None:
+                                    raise RuntimeError('window_resource_limit')
+                                raise ResourceBusy()
                             tmp.unlink(missing_ok=True)
                             prep_started=time.monotonic()
-                            self.run([*pre,'-c:v','ffv1',str(clip)],errlog,timeout=80)
-                            self.record_work_stage('decode_intermediate',time.monotonic()-prep_started)
-                            script.write_text(f'SOURCE={str(clip)!r}\n'+prefix+VIRTUAL_SCRIPT,encoding='utf-8')
-                            self.run_motion_pipeline(work,script,ff)
+                            route='cfr_10bit' if self.motion_pixel_format=='yuv420p10le' else 'cfr_ffv1'
+                            with self.video_claim(route):
+                                try:
+                                    self.run([*pre,'-c:v','ffv1',str(clip)],errlog,timeout=80)
+                                    self.record_work_stage('decode_intermediate',time.monotonic()-prep_started)
+                                    if self.resources is not None:
+                                        self.resources.record_intermediate(clip.stat().st_size)
+                                    script.write_text(f'SOURCE={str(clip)!r}\n'+prefix+VIRTUAL_SCRIPT,encoding='utf-8')
+                                    self.run_motion_pipeline(work,script,ff)
+                                finally:
+                                    clip.unlink(missing_ok=True)
                         if self.verify_cfr:
                             clock=decoded_clock(work/'decode.log' if raw_ready else errlog,require_packets=True)
                             if not constant_spacing(*clock,self.fps):
                                 tmp.unlink(missing_ok=True)
+                                if not self.allow_pts_repair:
+                                    raise TimelineError('timeline_analysis_required')
                                 self.render_pts_segment(work,tmp,start_rel,length)
                     if not tmp.is_file() or tmp.stat().st_size<512:
                         raise RuntimeError('인코딩 구간 파일이 비어 있습니다')
+                    self.check_segment_request()
                     with self.guard:
+                        sec=time.monotonic()-t0
+                        if mode=='mvtools':
+                            self.check_motion_throughput(i,length,sec)
                         old_size=output.stat().st_size if output.is_file() else 0
                         tmp.replace(output)
-                        sec=time.monotonic()-t0
                         new_size=output.stat().st_size
                         self.generated[i]={'seconds':round(sec,3),'bytes':new_size,'mode':mode}
                         self.segment_modes[i]=mode
@@ -522,10 +653,10 @@ class SegmentEngine:
                                 self.segment_modes.pop(victim,None)
                             except FileNotFoundError:pass
                     print('[%s] %s ~ %s / #%d / %.2fs (%.2fx) / %.2f MB'%(
-                        'MVTools' if mode=='mvtools' else ('MOCK(복제)' if mode=='mock_duplicate' else 'FAST-SEEK(복제)'),
+                        'MVTools' if mode=='mvtools' else 'FAST-SEEK(복제)',
                         stamp(start_rel),stamp(start_rel+length),i,sec,length/max(0.001,sec),new_size/1e6),flush=True)
                     return output
-                except SegmentRequestCancelled:
+                except (SegmentRequestCancelled, ResourceBusy):
                     raise
                 except Exception as exc:
                     if not self.stop.is_set():
@@ -544,6 +675,7 @@ class SegmentEngine:
             with contextlib.suppress(Exception):p.wait(timeout=4)
             if p.poll() is None:
                 with contextlib.suppress(Exception):p.kill()
+                with contextlib.suppress(Exception):p.wait()
 
     def snapshot(self):
         with self.guard:
@@ -639,11 +771,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store');self.end_headers()
         with contextlib.suppress(BrokenPipeError,ConnectionResetError):self.wfile.write(data)
     def log_message(self,fmt,*args):pass
-
-def manual_step(what,engine):
-    try:input('\n▶ '+what+' / 확인했다면 Return... ')
-    except EOFError:print('[안내] 터미널 입력 없음')
-    print('[측정]',json.dumps(engine.snapshot(),ensure_ascii=False),flush=True)
 
 def check_stream(ffprobe, segment_path, require_audio):
     meta=subprocess.run([ffprobe,'-v','error','-show_entries',
@@ -782,183 +909,17 @@ def get_stream_start(ffprobe,path,kind,timeout=25):
     except (ValueError,KeyError,IndexError,TypeError):return None
 
 
-def make_master(has_audio):
+def make_master(has_audio, dimensions=(1920,1080)):
+    stream=f'#EXT-X-STREAM-INF:BANDWIDTH=15000000,RESOLUTION={dimensions[0]}x{dimensions[1]},'
     if has_audio:
         return ('#EXTM3U\n#EXT-X-VERSION:3\n'
             '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="continuous",NAME="Continuous AAC",'
             'DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="und",URI="audio.m3u8"\n'
-            '#EXT-X-STREAM-INF:BANDWIDTH=15000000,RESOLUTION=1920x1080,'
+            +stream+
             'FRAME-RATE=60.000,CODECS="avc1.42e028,mp4a.40.2",AUDIO="continuous"\n'
             'video.m3u8\n').encode()
     return ('#EXTM3U\n#EXT-X-VERSION:3\n'
-        '#EXT-X-STREAM-INF:BANDWIDTH=15000000,RESOLUTION=1920x1080,'
+        +stream+
         'FRAME-RATE=60.000,CODECS="avc1.42e028"\nvideo.m3u8\n').encode()
 
 
-def do_long(source,duration,ffmpeg,ffprobe,vspipe,env,fps,audio,
-            cache_mib,budget,no_open,output_dir,smoke=False,mock_video=False,window_seconds=300):
-    win=math.floor(min(duration-0.5,MAX_WINDOW,window_seconds))
-    if win<120:raise RuntimeError('2D 장편 모드는 2분 이상 원본이 필요해요.')
-    print('\n=== 실험 2D R3: 필요할 때 32초 오디오 생성 + 1080p 구간 보간 ===')
-    print('전체 표시 길이:',stamp(win),' / 기본 5분부터 검증, 선택 확장 최대 45분')
-    print('1080p SDR/60fps MVTools; 4초 비디오 HLS; 오디오 32초 연속 AAC 창')
-    print('70% 탐색: 목표 근처는 MVTools, 플레이어의 먼 선행 요청은 프레임 복제(진단용)')
-    print('주의: 위치 자동 전달 없음. 처음 96초/안내 탐색점 주변만 MVTools 우선, 그 외는 복제 진단 구간.')
-    print('캐시 %d MiB / 비디오 생성 횟수 최대 %d회'%(cache_mib,budget),flush=True)
-    output_dir.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='iina-motion-2d-r3-') as tmp:
-        root=Path(tmp)
-        c=SegmentEngine(source,root,ffmpeg,ffprobe,vspipe,env,fps,0,win,False,
-                        width=1920,cache_mib=cache_mib,budget=budget,
-                        seek_strategy='fast',mock_video=mock_video)
-        audio_manager=AudioWindowManager(source,root,ffmpeg,ffprobe,win) if audio else None
-        srv=http.server.ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        srv.engine=c;srv.daemon_threads=True
-        srv.master=make_master(audio)
-        srv.has_audio=audio;srv.audio_playlist=audio_manager.playlist() if audio_manager else b''
-        srv.audio_manager=audio_manager
-        srv.audio_strategy='lazy AAC 32s windows, video separate' if audio else 'no source audio'
-        th=threading.Thread(target=srv.serve_forever,daemon=True);th.start()
-        url='http://127.0.0.1:%d/master.m3u8'%srv.server_address[1]
-        measures=[];av_delta=None;begin=time.monotonic()
-        def mark(label):
-            ss=c.snapshot();ss['phase']=label;ss['elapsed_s']=round(time.monotonic()-c.started,1)
-            ss['audio']=audio_manager.snapshot() if audio_manager else None
-            measures.append(ss)
-            print('[측정]',label,'영상 생성',ss['total_encodes'],'안전 상한 초과',ss['budget_exceeded'],
-                  '오디오 창',ss['audio']['windows_generated'] if audio_manager else 0,
-                  '캐시',ss['cache_size_mib'],'MiB',flush=True)
-        try:
-            print('[1/3] 첫 영상·오디오 구간 주문 생성과 타임스탬프 검사...')
-            with urllib.request.urlopen(url,timeout=8) as r: master=r.read()
-            with urllib.request.urlopen(url.replace('master.m3u8','video.m3u8'),timeout=8) as r: video_manifest=r.read()
-            if b'#EXT-X-STREAM-INF' not in master or video_manifest.count(b'#EXTINF:')!=c.count:
-                raise RuntimeError('HLS 매니페스트 검사 실패')
-            if audio:
-                with urllib.request.urlopen(url.replace('master.m3u8','audio.m3u8'),timeout=8) as r: am=r.read()
-                if am.count(b'#EXTINF:')!=c.count:raise RuntimeError('오디오 HLS 매니페스트 검사 실패')
-            # Generate audio before video, but ONLY the initial 32 seconds.
-            if audio:
-                with urllib.request.urlopen(url.replace('master.m3u8','audio_00000.ts'),timeout=90) as r:
-                    if r.read(1)!=b'\x47':raise RuntimeError('첫 AAC TS 검사 실패')
-            with urllib.request.urlopen(url.replace('master.m3u8','seg_00000.ts'),timeout=145) as r:
-                if r.read(1)!=b'\x47':raise RuntimeError('첫 비디오 TS 검사 실패')
-            v=check_stream(ffprobe,c.root/'seg_00000.ts',False)
-            if int(v.get('width') or 0)!=1920 or int(v.get('height') or 0)!=1080:
-                raise RuntimeError('1080p/60fps 비디오 검사 실패')
-            if audio:
-                vst=get_stream_start(ffprobe,c.root/'seg_00000.ts','v:0')
-                ast=get_stream_start(ffprobe,c.root/'audio_00000.ts','a:0')
-                if vst is None or ast is None:raise RuntimeError('첫 A/V PTS 검사 실패')
-                av_delta=round(ast-vst,4)
-                print('[SYNC] 첫 A/V PTS: %+0.4fs'%av_delta,flush=True)
-                if abs(av_delta)>0.065:raise RuntimeError('첫 A/V 타임스탬프 차이 >65ms')
-            mark('초기 준비')
-            initial_prepare=round(time.monotonic()-begin,2)
-            print('[STARTUP] 첫 구간 준비:',initial_prepare,'초 (기존 45분 사전 오디오 인코딩 없음)',flush=True)
-            if smoke:
-                target=int(win*.7//SEGMENT_SECONDS)
-                c.set_phase('70% 탐색',int(win*.7))
-                # Aim to verify remote fragments without queueing a full film.
-                with urllib.request.urlopen(url.replace('master.m3u8',f'audio_{target:05d}.ts'),timeout=90) as r:
-                    if r.read(1)!=b'\x47':raise RuntimeError('원거리 오디오 TS 검사 실패')
-                with urllib.request.urlopen(url.replace('master.m3u8',f'seg_{target:05d}.ts'),timeout=145) as r:
-                    if r.read(1)!=b'\x47':raise RuntimeError('원거리 비디오 TS 검사 실패')
-                if audio:
-                    ast=get_stream_start(ffprobe,c.root/('audio_%05d.ts'%target),'a:0')
-                    vst=get_stream_start(ffprobe,c.root/('seg_%05d.ts'%target),'v:0')
-                    delta=ast-vst
-                    print('[SEEK SYNC] target segment # %d A/V delta %+.4fs'%(target,delta),flush=True)
-                    if abs(delta)>0.065:raise RuntimeError('원거리 A/V PTS >65ms')
-                mark('70% 원거리 구간 검사')
-                print('[SMOKE OK] 부분 오디오 창 + 원거리 영상 PTS 점검 통과',flush=True)
-            else:
-                print('[2/3] 순정 IINA 재생 URL:',url)
-                if platform.system()=='Darwin':
-                    subprocess.run(['pbcopy'],input=url,text=True,capture_output=True)
-                    if not no_open and Path('/Applications/IINA.app').is_dir():
-                        r=subprocess.run(['open','-a','/Applications/IINA.app',url],capture_output=True,text=True)
-                        print('[IINA 자동 열기]', '요청됨' if r.returncode==0 else '수동 열기 필요')
-                    print('수동: IINA → 파일 → URL 열기 → ⌘V')
-                c.set_phase('처음 재생',0)
-                manual_step('처음 10~20초 영상·음성·중간 끊김 확인',c);mark('처음 재생')
-                seek_seconds=int(win*.70)
-                c.set_phase('70% 탐색',seek_seconds)
-                target=min(c.count-1,int(seek_seconds//SEGMENT_SECONDS))
-                print(f'[SEEK] 70% 목표 영상 #{target} 실제 MVTools 준비',flush=True)
-                c.process_segment(target,source='prewarm')
-                # Audio prewarm is deliberately optional: one HLS request can
-                # prepare the corresponding 32s AAC window on demand.
-                manual_step(f'{stamp(seek_seconds)} (70%) 지점 탐색, 로딩·싱크 확인',c);mark('먼 위치 탐색')
-                c.set_phase('00:30 복귀',30)
-                c.process_segment(30//SEGMENT_SECONDS,source='prewarm')
-                manual_step('00:30 복귀, 음성·영상 확인',c);mark('되돌아가기')
-                c.set_phase('복귀 지점 연속 재생',30)
-                manual_step('4초/32초 경계 오디오, 일시정지·재개, 모니터 이동 확인',c);mark('종료')
-            snap=c.snapshot();target=int(win*.7//SEGMENT_SECONDS)
-            with c.guard:around=sorted(i for i in c.requests if abs(i-target)<=2)
-            result={'experiment':'2D R3.1','mode':'1080p_lazy_audio_window',
-                    'simulated_video':bool(mock_video),'duration_s':win,
-                    'output_fps':60,'video_width':1920,
-                    'audio_strategy':srv.audio_strategy,
-                    'first_audio_video_pts_delta_s':av_delta,
-                    'initial_prepare_s':initial_prepare,
-                    'audio':audio_manager.snapshot() if audio_manager else None,
-                    'seek_target_seconds':int(win*.7),'seek_target_requested':bool(around),
-                    'seek_nearby_video_segments':around,
-                    'phases':measures,'final':snap}
-            (output_dir/'2D_R3_측정결과.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
-            print('[결과 저장]',output_dir/'2D_R3_측정결과.json')
-            print('[주의] AAC 창 경계 00:32/01:04 등은 이 테스트에서 사용자가 직접 청감 확인해야 합니다.',flush=True)
-            print('[주의] 실제 IINA 재생 위치 자동 추적·완전한 불필요 요청 억제는 구현 전입니다.',flush=True)
-            if smoke:print('[SMOKE TEST RESULT] fake video frames; NOT real MVTools performance.',flush=True)
-            return 0
-        finally:
-            c.close();srv.shutdown();srv.server_close();th.join(timeout=2)
-            print('[정리 완료] 임시 파일/로컬 서버 종료. IINA.app과 원본 변경 없음.',flush=True)
-
-
-def main():
-    ap=argparse.ArgumentParser(description='IINA Motion 2D R3: on-demand 32s AAC windows and guided MVTools HLS')
-    ap.add_argument('--input',type=Path,help='input file; omit to choose via macOS picker')
-    ap.add_argument('--cache-mib',type=int,default=256)
-    ap.add_argument('--window-seconds',type=int,default=300,help='Test window 120..2700 seconds; default 300, optional long test 2700')
-    ap.add_argument('--budget',type=int,default=800,help='Safety cap of video encodes; >=150, use no longer 120')
-    ap.add_argument('--output-dir',type=Path)
-    ap.add_argument('--no-open',action='store_true')
-    ap.add_argument('--smoke',action='store_true')
-    ap.add_argument('--mock-video',action='store_true',help='Diagnostics only: generated video uses duplicated frames, never MVTools')
-    ns=ap.parse_args()
-    if not 120<=ns.window_seconds<=2700:raise RuntimeError('시험 구간은 120~2700초 사이로 설정해 주세요.')
-    if not 64<=ns.cache_mib<=1024:raise RuntimeError('캐시는 64~1024 MiB 사이로 설정해 주세요.')
-    if not 150<=ns.budget<=2000:raise RuntimeError('인코딩 상한은 150~2000 사이로 설정해 주세요.')
-    print('=== IINA Motion 실험 2D R3.1: 짧은 오디오 창 + MVTools 장편 실험 ===')
-    print('IINA.app·플러그인·설정 무수정 / 원본은 읽기 전용 / 127.0.0.1만 사용')
-    ffmpeg,ffprobe,vspipe=(found(n) for n in ('ffmpeg','ffprobe','vspipe'))
-    if not ffmpeg or not ffprobe or (not vspipe and not ns.mock_video):
-        raise RuntimeError('ffmpeg, ffprobe, vspipe가 필요합니다. 기존 2C 성공 환경을 확인하세요.')
-    source=ns.input or (choose() if platform.system()=='Darwin' else None)
-    if source is None:
-        print('[중단] 파일 선택 취소');return 0
-    if not source.is_file():raise RuntimeError('파일을 읽지 못했습니다. NAS 마운트를 확인하세요.')
-    duration,fps,v,audio=analyze(ffprobe,source)
-    if not (duration>=120 and 0<fps<45):raise RuntimeError('2분 이상, 45fps 미만의 영상을 선택해 주세요.')
-    if v['codec_name']!='h264' or v.get('color_transfer') in ('smpte2084','arib-std-b67') or '10' in (v.get('pix_fmt') or ''):
-        raise RuntimeError('2D는 H.264 SDR 8-bit만 지원합니다. HEVC/HDR는 추후 확장합니다.')
-    if int(v.get('width') or 0)<1920 or int(v.get('height') or 0)<1080:
-        raise RuntimeError('2D 1080p 실험은 1920×1080 이상의 원본만 선택해 주세요.')
-    output_dir=ns.output_dir or Path(__file__).resolve().parent/'2D_R3_결과'
-    output_dir.mkdir(parents=True,exist_ok=True)
-    env=ffms_env()
-    print('원본:',v['codec_name'],v.get('width'),'x',v.get('height'),'/ %.3f fps'%float(fps),'/ 오디오:',audio,flush=True)
-    return do_long(source,duration,ffmpeg,ffprobe,vspipe,env,fps,audio,
-                   ns.cache_mib,ns.budget,ns.no_open,output_dir,ns.smoke,ns.mock_video,ns.window_seconds)
-
-if __name__=='__main__':
-    try:sys.exit(main())
-    except KeyboardInterrupt:print('\n[사용자 종료]');sys.exit(130)
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        print('\n[오류]',str(e),file=sys.stderr,flush=True)
-        sys.exit(1)

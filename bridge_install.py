@@ -4,6 +4,7 @@ import ast
 from contextlib import contextmanager
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import tempfile
@@ -15,11 +16,11 @@ import bridge_manager_2u as manager
 from motion_admin import Installation, PLUGIN_IDS, RECEIPT, load_json
 
 SOURCE = Path(__file__).resolve().parent
-PLUGIN_ARCHIVE = 'IINA-Motion-2W.30.iinaplgz'
+PLUGIN_ARCHIVE = 'IINA-Motion-2W.52.iinaplgz'
 RUNTIME_FILES = (
     'bridge_manager_2u.py', 'bridge_runtime_preflight.py', 'bridge_long_audio.py',
     'bridge_adaptive_video.py', 'bridge_video_windows.py', 'bridge_indexed_video.py',
-    'source_cadence.py', 'frame_timeline.py',
+    'source_cadence.py', 'frame_timeline.py', 'resource_budget.py',
     'experiment2u_integrated.py', 'experiment2e_playhead.py', 'experiment2h_request_gate.py',
     'experiment2d_r3.py', 'experiment2d_r32_audio_ab.py', 'experiment2d_r33.py',
     'frame_cadence_audit.py', 'steady_playback_audit.py', 'sustain_certificate.py',
@@ -34,7 +35,7 @@ def check_package(source=SOURCE):
         expected = {'Info.json', 'main.js', 'sidebar.html', 'preferences.html'}
         if set(plugin.namelist()) != expected or plugin.testzip() is not None:
             raise ValueError('plugin_archive')
-        if json.loads(plugin.read('Info.json'))['version'] != '0.4.40':
+        if json.loads(plugin.read('Info.json'))['version'] != '0.5.0':
             raise ValueError('plugin_version')
         for name in expected:
             if plugin.read(name) != (source / 'plugin' / name).read_bytes():
@@ -51,13 +52,13 @@ def maintenance():
 
 def archive_root():
     root = manager.HOME / 'runtime-backups'
-    root.mkdir(mode=0o700, exist_ok=True)
-    return root
+    return manager.private_directory(root, create=True)
 
 
 def archive_runtime():
-    if not manager.RUNTIME.exists():
+    if not manager.RUNTIME.exists() and not manager.RUNTIME.is_symlink():
         return None
+    manager.private_directory(manager.RUNTIME)
     base = archive_root()
     backup = base / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     os.replace(manager.RUNTIME, backup)
@@ -75,12 +76,15 @@ def swap_runtime(replacement):
 
 
 def install(source=SOURCE):
-    receipt = {'schema':1,'revision':manager.REVISION,'plugin_version':'0.4.40',
+    receipt = {'schema':1,'revision':manager.REVISION,'engine_display_version':manager.ENGINE_DISPLAY_VERSION,
+               'plugin_version':'0.5.0',
                'sha256':{name:sha256((source/name).read_bytes()).hexdigest() for name in RUNTIME_FILES},
                'plugin_sha256':{name:sha256((source/'plugin'/name).read_bytes()).hexdigest()
                                 for name in ('Info.json','main.js','preferences.html','sidebar.html')}}
     with maintenance():
-        if all((manager.RUNTIME / name).is_file() and
+        if manager.RUNTIME.exists() or manager.RUNTIME.is_symlink():
+            manager.private_directory(manager.RUNTIME)
+        if all(not (manager.RUNTIME / name).is_symlink() and (manager.RUNTIME / name).is_file() and
                (manager.RUNTIME / name).read_bytes() == (source / name).read_bytes()
                for name in RUNTIME_FILES) and manager.read_json(manager.RUNTIME/RECEIPT)==receipt:
             return False
@@ -95,13 +99,39 @@ def install(source=SOURCE):
             return True
 
 
-def rollback():
+def verified_files(folder, hashes):
+    if not isinstance(hashes, dict) or not hashes:
+        return False
+    for name, expected in hashes.items():
+        if not isinstance(name, str) or not re.fullmatch(r'[A-Za-z0-9_]+\.(?:py|js|json|html)', name):
+            return False
+        path = folder / name
+        if (path.is_symlink() or not path.is_file() or path.stat().st_uid != os.getuid()
+                or sha256(path.read_bytes()).hexdigest() != expected):
+            return False
+    return True
+
+
+def rollback(plugin=None):
     with maintenance():
         backups = sorted(path for path in archive_root().iterdir()
-                         if (path / 'bridge_manager_2u.py').is_file())
+                         if re.fullmatch(r'[0-9]{8}-[0-9]{6}-[0-9]{6}', path.name))
         if not backups:
             raise manager.BridgeError('no_backup')
-        swap_runtime(backups[-1])
+        previous = manager.private_directory(backups[-1])
+        receipt = load_json(previous / RECEIPT)
+        hashes = receipt.get('sha256')
+        required = {'bridge_manager_2u.py', 'experiment2u_integrated.py', 'bridge_runtime_preflight.py'}
+        if (not isinstance(hashes, dict) or not required <= hashes.keys()
+                or set(hashes) != {path.name for path in previous.glob('*.py')}
+                or not verified_files(previous, hashes)):
+            raise manager.BridgeError('backup_integrity')
+        if plugin is not None:
+            files = receipt.get('plugin_sha256')
+            if (not isinstance(files, dict) or set(files) != {'Info.json','main.js','preferences.html','sidebar.html'}
+                    or not verified_files(plugin, files)):
+                raise manager.BridgeError('backup_plugin_mismatch')
+        swap_runtime(previous)
 
 
 def uninstall():
@@ -146,7 +176,7 @@ def main():
         if action in ('check','install','recover-startup'):
             check_package()
         if action == 'check':
-            print('2W.30 패키지 · Python 구문 · 플러그인 대조 통과')
+            print('2W.52 패키지 · Python 구문 · 플러그인 대조 통과')
         elif action == 'install':
             if manager.standalone_preflight() != 0:
                 return 3
@@ -161,11 +191,18 @@ def main():
         elif action == 'uninstall':
             print('보조 엔진을 백업 폴더로 이동했습니다.' if uninstall() else '설치된 보조 엔진이 없습니다.')
         else:
-            rollback()
+            installation = Installation(Path.home())
+            plugin = installation.plugins / (PLUGIN_IDS[0] + '.iinaplugin')
+            if not installation.owned(plugin) or installation.app_running():
+                raise manager.BridgeError('rollback_precondition')
+            rollback(plugin)
             print('직전 보조 엔진으로 복원했습니다. ZIP의 복원 안내를 확인해 주세요.')
     except manager.BridgeError as error:
         print({'active_session':'IINA에서 보간을 끄고 정리 완료 후 다시 실행해 주세요.',
                'no_backup':'복원할 이전 보조 엔진이 없습니다.',
+               'backup_integrity':'이전 엔진 백업의 무결성을 확인할 수 없습니다. 이전 Installer로 복원해 주세요.',
+               'backup_plugin_mismatch':'이전 엔진과 현재 플러그인의 짝이 다릅니다. 이전 Installer로 두 구성요소를 함께 설치해 주세요.',
+               'rollback_precondition':'IINA를 종료하고 이전 Installer로 엔진과 플러그인을 함께 복원해 주세요.',
                'startup_recovery_app_running':'IINA를 종료한 뒤 설치기를 다시 실행해 주세요.',
                'startup_recovery_path':'기존 플러그인 또는 백업 폴더의 소유 관계를 확인할 수 없습니다.'
                }.get(str(error),'보조 엔진 작업에 실패했습니다.'))
