@@ -1,6 +1,6 @@
 # Third-party notices
 
-IINA-Motion project code is Copyright (c) 2026 BAK2YA and licensed under [GPL-3.0-only](LICENSE). The 2W.52 local Installer ZIP contains the project's Python sources, shell scripts, IINA plugin sources and a ZIP of those same plugin sources, documentation, and a checksum manifest. The following external software retains its upstream terms. Its source code, binaries, libraries, and installers are supplied separately.
+IINA-Motion project code is Copyright (c) 2026 BAK2YA and licensed under [GPL-3.0-only](../LICENSE). The 2W.52 local Installer ZIP contains the project's Python sources, shell scripts, IINA plugin sources and a ZIP of those same plugin sources, documentation, and a checksum manifest. The following external software retains its upstream terms. Its source code, binaries, libraries, and installers are supplied separately.
 
 ## External software
 

@@ -2,7 +2,7 @@
 
 **Second public beta / 두 번째 공개 베타**
 
-[Download](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.0) · [Golden Gate v0.4.40](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
+[GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases) · [Golden Gate v0.4.40](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
 
 ## English
 
@@ -18,7 +18,7 @@
 
 **Before installing:** extended formats require 48 GiB or more and normal memory pressure. Hardware development targets are not certified minimum specs. Both modes target 60fps; HDR, 4K and adaptive target FPS remain outside the current interpolation scope. Complex clips may fall back to original playback; some seeks need a second input.
 
-Read the [installation and compatibility guide](README.md), [technical overview](TECHNICAL_OVERVIEW.md) and [public changelog](CHANGELOG.md). Golden Gate remains available for rollback.
+Read the [installation and compatibility guide](../README.md), [technical overview](TECHNICAL_OVERVIEW.md) and [public changelog](../CHANGELOG.md). Golden Gate remains available for rollback.
 
 ## 한국어
 
@@ -34,4 +34,4 @@ Read the [installation and compatibility guide](README.md), [technical overview]
 
 **설치 전 확인:** 확장 형식은 48GiB 이상 및 정상 메모리 압력이 필요합니다. 개발 목표 사양은 검증된 최소 사양이 아닙니다. 두 모드의 목표는 60fps이며 HDR·4K 보간과 적응형 목표 FPS는 현재 지원 범위 밖입니다. 복잡한 영상은 원본으로 돌아갈 수 있고 일부 탐색은 재입력이 필요합니다.
 
-[설치 및 지원 범위](README.ko.md), [기술 개요](TECHNICAL_OVERVIEW.ko.md), [공개 버전 변경 이력](CHANGELOG.md)을 확인해 주세요. Golden Gate는 복구용으로 유지합니다.
+[설치 및 지원 범위](README.ko.md), [기술 개요](TECHNICAL_OVERVIEW.ko.md), [공개 버전 변경 이력](../CHANGELOG.md)을 확인해 주세요. Golden Gate는 복구용으로 유지합니다.

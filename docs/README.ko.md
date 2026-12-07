@@ -2,13 +2,15 @@
 
 **macOS용 IINA에서 실시간 프레임 보간을 제공하는 플러그인.**
 
-`v0.5.0 · 공개 베타` · `2YA.v01 엔진` · `Apple Silicon` · `GPL-3.0-only`
+`v0.5.0 · 베타` · `2YA.v01 엔진` · `Apple Silicon` · `GPL-3.0-only`
 
-[English](README.md) | 한국어
+[English](../README.md) | 한국어
 
-[**Mac Installer 다운로드**](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip) · [SHA-256](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip.sha256) · [릴리스](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.0) · [이전 베타 (Golden Gate)](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
+[GitHub 릴리스](https://github.com/Bak2ya/IINA-Motion/releases) · [다운로드 가능한 베타 (Golden Gate)](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
 
-![원본 프레임 사이에 새 프레임을 생성하는 원리](assets/docs-2ya/frames-ko.png)
+v0.5.0 Installer의 공개 게시가 남아 있습니다.
+
+![원본 프레임 사이에 새 프레임을 생성하는 원리](images/frames-ko.png)
 
 *보간 원리를 설명하는 예시 이미지입니다. 실제 재생 화면이나 성능 측정 영상은 아닙니다.*
 
@@ -22,11 +24,11 @@
 
 ## 어떻게 동작하나요?
 
-![원본 재생, 백그라운드 보간 및 원본 복귀 흐름](assets/docs-2ya/flow-ko.png)
+![원본 재생, 백그라운드 보간 및 원본 복귀 흐름](images/flow-ko.png)
 
 평소처럼 IINA에서 영상을 열면 됩니다. 2YA 엔진이 백그라운드에서 보간 영상 트랙을 준비하고, 안정적으로 공급할 수 있을 때 적용합니다. 처리량이나 시간축이 안전하지 않으면 현재 위치의 원본 영상으로 이어집니다. 원본 파일 자체를 수정하지 않습니다.
 
-구현 방식과 개발 과정이 궁금하다면 [기술 개요 및 개발 사례 연구](TECHNICAL_OVERVIEW.ko.md), [공개 버전 변경 이력](CHANGELOG.md)을 읽어 보세요.
+구현 방식과 개발 과정이 궁금하다면 [기술 개요 및 개발 사례 연구](TECHNICAL_OVERVIEW.ko.md), [공개 버전 변경 이력](../CHANGELOG.md)을 읽어 보세요.
 
 ## 어떤 모드를 선택하면 되나요?
 
@@ -90,7 +92,7 @@
 
 ### 처음 설치하거나 업데이트할 때
 
-1. [Installer ZIP](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip)과 [SHA-256 파일](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip.sha256)을 다운로드합니다. 체크섬을 대조한 다음 ZIP **전체를 압축 해제**합니다.
+1. v0.5.0 Installer ZIP과 해당 SHA-256 파일을 함께 준비합니다. [GitHub 릴리스](https://github.com/Bak2ya/IINA-Motion/releases)에서 공개 여부를 확인하거나 [로컬 Installer를 빌드](BUILD.md)할 수 있습니다. ZIP의 체크섬을 대조한 다음 **전체를 압축 해제**합니다.
 2. IINA를 종료한 뒤 압축을 푼 폴더에서 `Install-IINA-Motion.command`를 실행합니다.
 3. IINA에서 플러그인 설치/업데이트를 승인합니다. 플러그인 메뉴에서 IINA-Motion 사이드바를 열고 엔진 **2YA.v01**이 표시되는지 확인합니다.
 
@@ -126,9 +128,10 @@
 ## 개발 및 피드백
 
 - [기술 개요 및 개발 사례 연구](TECHNICAL_OVERVIEW.ko.md) — 설계 방식, 실제 측정, 실패한 접근과 남은 기술 과제.
-- [공개 버전 변경 이력](CHANGELOG.md) — 두 공개 베타 사이의 주요 변화.
+- [공개 버전 변경 이력](../CHANGELOG.md) — Golden Gate 이후 주요 변화.
 - [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues) — Mac 모델, 메모리, IINA/플러그인 버전, 영상 속성 및 재현 방법을 알려 주세요. 진단 파일은 내용을 확인한 뒤 공유해 주세요.
-- [라이선스](LICENSE) · [외부 구성요소 고지](THIRD_PARTY_NOTICES.md)
+- [빌드 및 패키징 안내](BUILD.md)
+- [라이선스](../LICENSE) · [외부 구성요소 고지](THIRD_PARTY_NOTICES.md)
 
 2YA는 자체 개발한 보간 처리 제어, 자원 관리 및 영상 공급 엔진의 이름입니다. 모션 추정은 VapourSynth와 MVTools를 활용하며, 외부 구성요소까지 자체 개발했다고 주장하지 않습니다.
 

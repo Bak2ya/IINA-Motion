@@ -2,7 +2,7 @@
 
 **엔지니어링 사례 연구 · 2YA.v01 / v0.5.0**
 
-[사용 안내](README.ko.md) · [English technical overview](TECHNICAL_OVERVIEW.md) · [공개 버전 변경 이력](CHANGELOG.md)
+[사용 안내](README.ko.md) · [English technical overview](TECHNICAL_OVERVIEW.md) · [공개 버전 변경 이력](../CHANGELOG.md)
 
 실시간 보간을 어떻게 구현했고, 왜 현재의 구조를 선택했을까요? 이 문서는 초기 설계부터 실패한 실험, 개선 방법, 실측 결과와 아직 해결하지 못한 과제까지 기술적으로 정리합니다. 연구에서 가능성을 확인한 기능과 실제 공개판의 기능을 구분합니다.
 
@@ -22,21 +22,21 @@
 
 ## 2. 현재 아키텍처
 
-![원본 재생과 백그라운드 보간의 연결 구조](assets/docs-2ya/architecture-ko.png)
+![원본 재생과 백그라운드 보간의 연결 구조](images/architecture-ko.png)
 
 원본 미디어는 플레이어의 주 재생 대상으로 유지됩니다. 플러그인이 플레이어 상태를 관찰하고 보간을 제어하며 로컬 브리지가 작업자 세션을 관리합니다. 입력의 코덱·픽셀 형식·시간축·가용 자원을 검사한 뒤 FFmpeg/FFMS2로 프레임을 준비하고 VapourSynth/MVTools로 중간 프레임을 생성합니다. FFmpeg가 영상 전용 결과를 인코딩하고 공급 계층이 검증된 영상의 시간축을 원본과 맞춥니다. 일정 프레임률(CFR)은 제한된 길이의 영상 창을, 검증된 가변 프레임률(VFR)은 실제 타임스탬프와 인덱스 Matroska 공급을 활용합니다. 초기 HLS 경로는 연구와 비교를 위해 보존하며 기본 제품 경로는 아닙니다.
 
 | 공개 저장소의 주요 소스 | 역할 |
 |---|---|
-| [`plugin/main.js`](plugin/main.js) | 플레이어 연동, 상태, 트랙 선택 및 사용자 제어 |
-| [`bridge_manager_2u.py`](bridge_manager_2u.py) | 브리지 수명주기와 작업자 관리 |
-| [`experiment2u_integrated.py`](experiment2u_integrated.py) | 입력 검사, 형식 판정 및 통합 처리 |
-| [`experiment2d_r3.py`](experiment2d_r3.py) | 영상 조각 생성 및 모션 처리 |
-| [`resource_budget.py`](resource_budget.py) | 작업 승인 및 자원 예약 관리 |
-| [`bridge_video_windows.py`](bridge_video_windows.py) | 유한 영상 창 공급 |
-| [`bridge_indexed_video.py`](bridge_indexed_video.py) | 인덱스 기반 영상 공급 |
-| [`frame_timeline.py`](frame_timeline.py) / [`source_cadence.py`](source_cadence.py) | 타임스탬프 및 프레임 간격 처리 |
-| [`motion_diagnostics.py`](motion_diagnostics.py) | 진단 자료 내보내기 |
+| [`src/plugin/main.js`](../src/plugin/main.js) | 플레이어 연동, 상태, 트랙 선택 및 사용자 제어 |
+| [`src/engine/bridge_manager_2u.py`](../src/engine/bridge_manager_2u.py) | 브리지 수명주기와 작업자 관리 |
+| [`src/engine/experiment2u_integrated.py`](../src/engine/experiment2u_integrated.py) | 입력 검사, 형식 판정 및 통합 처리 |
+| [`src/engine/experiment2d_r3.py`](../src/engine/experiment2d_r3.py) | 영상 조각 생성 및 모션 처리 |
+| [`src/engine/resource_budget.py`](../src/engine/resource_budget.py) | 작업 승인 및 자원 예약 관리 |
+| [`src/engine/bridge_video_windows.py`](../src/engine/bridge_video_windows.py) | 유한 영상 창 공급 |
+| [`src/engine/bridge_indexed_video.py`](../src/engine/bridge_indexed_video.py) | 인덱스 기반 영상 공급 |
+| [`src/engine/frame_timeline.py`](../src/engine/frame_timeline.py) / [`src/engine/source_cadence.py`](../src/engine/source_cadence.py) | 타임스탬프 및 프레임 간격 처리 |
+| [`src/engine/motion_diagnostics.py`](../src/engine/motion_diagnostics.py) | 진단 자료 내보내기 |
 
 파일명에는 개발 추적과 호환성을 위해 과거 실험 식별자가 남아 있습니다. 사용자용 엔진 표시는 2YA.v01이며, v0.5.0 공개 README와 다운로드 자산명은 내부 빌드 2W.52를 가리킵니다.
 
@@ -87,7 +87,7 @@ CFR은 일정한 프레임 간격을 전제로 하지만 VFR은 평균 FPS만으
 
 ## 7. 사례 연구: 10비트 프레임 전달 방식
 
-![무손실 중간 압축과 임시 파일을 제거하는 구조](assets/docs-2ya/transport-ko.png)
+![무손실 중간 압축과 임시 파일을 제거하는 구조](images/transport-ko.png)
 
 신규 10비트 CFR 경로는 디코딩한 평면을 VapourSynth가 소유하는 프레임 메모리에 적재하여 FFV1 중간 처리 왕복을 제거합니다. 모든 복사를 제거하는 zero-copy 구조라고 주장하지 않습니다. 평면 모양, stride(한 행의 메모리 간격), 비트 심도 및 색 신호를 검증해야 합니다. 8비트 기존 경로에서는 의미 있는 개선이 없어서 그대로 유지했습니다. 연구 중 CFR 변경이 VFR 렌더러의 정의되지 않은 변수 오류를 일으켜 두 스크립트를 분리했습니다.
 
@@ -103,7 +103,7 @@ CFR은 일정한 프레임 간격을 전제로 하지만 VFR은 평균 FPS만으
 
 일정한 프레임 간격의 FHD HEVC Main 10을 대상으로 2W.47에서 raw 상한만 512MiB에서 768MiB로 변경했습니다. 최대 실제 적재량은 746,496,000바이트(약 712MiB)였으며 여덟 개 2초 조각의 디코딩 해시가 일치했습니다.
 
-![FHD Main 10 실제 생성 시간 비교](assets/docs-2ya/benchmark-ko.png)
+![FHD Main 10 실제 생성 시간 비교](images/benchmark-ko.png)
 
 | 16초 분량 생성 | 512MiB 상한 | 768MiB 상한 |
 |---|---:|---:|
@@ -167,6 +167,6 @@ HDR 신호 보존도 별도의 문제입니다. 시험에서 소프트웨어 HEV
 4. 실제 IINA에서 최초 적용 시간, 준비 영상 잔량, 활성 트랙 표본, 드롭, 음성 연속성, 탐색/종료/원본 복귀 및 주관적인 감상 품질을 별도로 검증합니다. 서로 다른 복잡한 영상의 장편 시험이 필요합니다.
 5. 취소 및 압력 대응을 안전하게 시험하고 자식 프로세스와 예약이 모두 회수되는지 확인합니다. 개인 경로, 영상, 토큰, 시청 기록을 공개하지 않습니다.
 
-[외부 구성요소 고지](THIRD_PARTY_NOTICES.md)와 [GPL-3.0-only 라이선스](LICENSE)를 참고해 주세요. 새로운 기술 제안이나 독립적인 성능 측정은 [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues)에서 환영합니다. 제안·분리 연구·공개판 실기 검증을 구분해 공유해 주시면 더욱 도움이 됩니다.
+[외부 구성요소 고지](THIRD_PARTY_NOTICES.md)와 [GPL-3.0-only 라이선스](../LICENSE)를 참고해 주세요. 새로운 기술 제안이나 독립적인 성능 측정은 [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues)에서 환영합니다. 제안·분리 연구·공개판 실기 검증을 구분해 공유해 주시면 더욱 도움이 됩니다.
 
 Copyright (c) 2026 BAK2YA.

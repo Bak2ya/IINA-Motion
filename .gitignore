@@ -1,3 +1,16 @@
 __pycache__/
 *.py[cod]
 .DS_Store
+
+# Generated installers, manifests and local output
+/dist/
+*.iinaplgz
+*_Mac-Installer*.zip
+*_Mac-Installer*.zip.sha256
+/SHA256SUMS
+
+# Internal working material
+_AI_NOT_GITHUB/
+private-qa/
+*_Mac-QA.zip
+*_Mac-QA.zip.sha256

@@ -1,10 +1,10 @@
 # Public changelog / 공개 버전 변경 이력
 
-[English guide](README.md) · [한국어 안내](README.ko.md) · [Engineering notes](TECHNICAL_OVERVIEW.md)
+[English guide](README.md) · [한국어 안내](docs/README.ko.md) · [Engineering notes](docs/TECHNICAL_OVERVIEW.md)
 
-## [v0.5.0 — 2YA.v01](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.0)
+## v0.5.0 — 2YA.v01 (beta release pending)
 
-Second public beta / 두 번째 공개 베타. Internal release build / 내부 공개 빌드: 2W.52.
+Second public beta candidate / 두 번째 공개 베타 후보. Internal build: 2W.52.
 
 | Area | Changes since v0.4.40 | v0.4.40 대비 변경 |
 |---|---|---|

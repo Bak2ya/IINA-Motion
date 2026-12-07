@@ -2,7 +2,7 @@
 
 **Engineering notes and case studies · 2YA.v01 / v0.5.0**
 
-[User guide](README.md) · [한국어 기술 문서](TECHNICAL_OVERVIEW.ko.md) · [Changelog](CHANGELOG.md)
+[User guide](../README.md) · [한국어 기술 문서](TECHNICAL_OVERVIEW.ko.md) · [Changelog](../CHANGELOG.md)
 
 This document explains how an original-first real-time interpolation pipeline evolved: the problems encountered, the alternatives tried, the measured trade-offs and the constraints that still matter. It is an account of engineering decisions, not a claim that every experiment shipped.
 
@@ -22,21 +22,21 @@ Preserving dimensions and color signals is distinct from lossless encoding or pe
 
 ## 2. The current architecture
 
-![Architecture of original playback and the background video pipeline](assets/docs-2ya/architecture-en.png)
+![Architecture of original playback and the background video pipeline](images/architecture-en.png)
 
 The original media remains the primary playback object. The plugin observes player state and controls interpolation; the local bridge manages worker sessions. Input inspection checks codec, pixel format, timestamps and available resources. FFmpeg/FFMS2 prepares source frames, VapourSynth/MVTools computes intermediate frames and FFmpeg encodes a video-only result. A delivery layer publishes valid video aligned with the original clock. The standard constant-frame-rate (CFR) route uses bounded video windows; the verified variable-frame-rate (VFR) route uses timestamp-aware generation and indexed Matroska delivery. The old HLS paths remain useful as historical comparisons, not as the default product architecture.
 
 | Source area | Role (public repository) |
 |---|---|
-| [`plugin/main.js`](plugin/main.js) | Player integration, state, track selection and controls |
-| [`bridge_manager_2u.py`](bridge_manager_2u.py) | Bridge lifecycle and worker coordination |
-| [`experiment2u_integrated.py`](experiment2u_integrated.py) | Source inspection, format eligibility and integrated pipeline |
-| [`experiment2d_r3.py`](experiment2d_r3.py) | Segment rendering and motion pipeline |
-| [`resource_budget.py`](resource_budget.py) | Admission and reservation accounting |
-| [`bridge_video_windows.py`](bridge_video_windows.py) | Bounded video windows |
-| [`bridge_indexed_video.py`](bridge_indexed_video.py) | Indexed video delivery |
-| [`frame_timeline.py`](frame_timeline.py) / [`source_cadence.py`](source_cadence.py) | Timestamp and cadence handling |
-| [`motion_diagnostics.py`](motion_diagnostics.py) | Diagnostic export |
+| [`src/plugin/main.js`](../src/plugin/main.js) | Player integration, state, track selection and controls |
+| [`src/engine/bridge_manager_2u.py`](../src/engine/bridge_manager_2u.py) | Bridge lifecycle and worker coordination |
+| [`src/engine/experiment2u_integrated.py`](../src/engine/experiment2u_integrated.py) | Source inspection, format eligibility and integrated pipeline |
+| [`src/engine/experiment2d_r3.py`](../src/engine/experiment2d_r3.py) | Segment rendering and motion pipeline |
+| [`src/engine/resource_budget.py`](../src/engine/resource_budget.py) | Admission and reservation accounting |
+| [`src/engine/bridge_video_windows.py`](../src/engine/bridge_video_windows.py) | Bounded video windows |
+| [`src/engine/bridge_indexed_video.py`](../src/engine/bridge_indexed_video.py) | Indexed video delivery |
+| [`src/engine/frame_timeline.py`](../src/engine/frame_timeline.py) / [`src/engine/source_cadence.py`](../src/engine/source_cadence.py) | Timestamp and cadence handling |
+| [`src/engine/motion_diagnostics.py`](../src/engine/motion_diagnostics.py) | Diagnostic export |
 
 File names retain historical experiment identifiers to preserve compatibility and traceability. The display brand is 2YA.v01; v0.5.0 uses the 2W.52 build identified by the published README and download asset name.
 
@@ -87,7 +87,7 @@ Decoded hashes matched. The IINA matched short run recorded zero output and deco
 
 ## 7. Case study: 10-bit frame transport
 
-![Before and after transport; intermediate compression and disk writes removed](assets/docs-2ya/transport-en.png)
+![Before and after transport; intermediate compression and disk writes removed](images/transport-en.png)
 
 The new 10-bit CFR path loads decoded planar frames into VapourSynth-owned frame memory, avoiding an intermediate FFV1 round trip. It is not claimed to be zero-copy. Plane shape, stride, color and sample depth must remain valid. The existing 8-bit path was deliberately retained: replacing it gave no meaningful improvement. CFR-owned-plane and VFR scripts were separated after a research regression exposed an undefined variable in the PTS renderer.
 
@@ -103,7 +103,7 @@ All four decoded segment hashes matched for each input. These are individual con
 
 For a continuous FHD HEVC Main 10 input, the 2W.47 research changed the raw allowance from 512 to 768 MiB. The actual maximum payload was 746,496,000 bytes (~712 MiB). Eight 2-second outputs had matching decoded hashes.
 
-![Measured FHD Main 10 generation time before and after](assets/docs-2ya/benchmark-en.png)
+![Measured FHD Main 10 generation time before and after](images/benchmark-en.png)
 
 | 16-second render | 512 MiB allowance | 768 MiB allowance |
 |---|---:|---:|
@@ -167,6 +167,6 @@ Start with the public source and [build instructions](BUILD.md). The benchmark n
 4. Validate actual IINA playback separately: first interpolation time, prepared-video runway, active track samples, output/decoder drops, audio continuity, seek/EOF/fallback, and subjective motion quality. Exercise multiple long, complex scenes.
 5. Test cancellation and pressure safely, confirm that workers and reservations return to zero, and never publish private source paths, media, tokens or watching history.
 
-See also [third-party notices](THIRD_PARTY_NOTICES.md) and [GPL-3.0-only license](LICENSE). Contributions and independent measurements are welcome via [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues). Please distinguish a proposal, a controlled experiment and a feature verified in the public release.
+See also [third-party notices](THIRD_PARTY_NOTICES.md) and [GPL-3.0-only license](../LICENSE). Contributions and independent measurements are welcome via [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues). Please distinguish a proposal, a controlled experiment and a feature verified in the public release.
 
 Copyright (c) 2026 BAK2YA.

@@ -2,13 +2,15 @@
 
 **Real-time motion interpolation for IINA on macOS.**
 
-`v0.5.0 · Public beta` · `2YA.v01 engine` · `Apple Silicon` · `GPL-3.0-only`
+`v0.5.0 · Beta` · `2YA.v01 engine` · `Apple Silicon` · `GPL-3.0-only`
 
-English | [한국어](README.ko.md)
+English | [한국어](docs/README.ko.md)
 
-[**Download Mac Installer**](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip) · [SHA-256](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip.sha256) · [Release](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.0) · [Previous beta (Golden Gate)](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
+[GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases) · [Available beta (Golden Gate)](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
 
-![Conceptual illustration of original and interpolated frames](assets/docs-2ya/frames-en.png)
+The v0.5.0 Installer release is pending.
+
+![Conceptual illustration of original and interpolated frames](docs/images/frames-en.png)
 
 *Illustration of the principle, not a screenshot or a measured playback demonstration.*
 
@@ -22,11 +24,11 @@ English | [한국어](README.ko.md)
 
 ## How it works
 
-![Original playback, background preparation, and safe fallback](assets/docs-2ya/flow-en.png)
+![Original playback, background preparation, and safe fallback](docs/images/flow-en.png)
 
 Open a video in IINA as usual. The 2YA engine prepares an interpolated video track in the background and applies it when enough valid frames are ready. If supply or timing becomes unsafe, the original continues from the current playback position. The file itself is not rewritten.
 
-Curious about the architecture, experiments and why certain approaches failed? Read the [engineering case study](TECHNICAL_OVERVIEW.md) or [public changelog](CHANGELOG.md).
+Curious about the architecture, experiments and why certain approaches failed? Read the [engineering case study](docs/TECHNICAL_OVERVIEW.md) or [public changelog](CHANGELOG.md).
 
 ## Choose a mode
 
@@ -90,7 +92,7 @@ Dependencies: stock [IINA](https://iina.io/), Python 3.10+, FFmpeg, VapourSynth,
 
 ### Install or update
 
-1. Download the [Installer ZIP](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip) and its [SHA-256 file](https://github.com/Bak2ya/IINA-Motion/releases/download/v0.5.0/IINA-Motion-2W.52_Mac-Installer.zip.sha256). Verify the ZIP against the checksum, then extract the **entire archive**.
+1. Obtain the v0.5.0 Installer ZIP and its SHA-256 file together. Check [GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases) for availability or [build a local Installer](docs/BUILD.md). Verify the ZIP against its own checksum, then extract the **entire archive**.
 2. Quit IINA and open `Install-IINA-Motion.command` from the extracted folder.
 3. Approve the plugin installation/update in IINA. Open the IINA-Motion sidebar from the Plugins menu and confirm the engine displays **2YA.v01**.
 
@@ -121,14 +123,15 @@ Dependencies: stock [IINA](https://iina.io/), Python 3.10+, FFmpeg, VapourSynth,
 | Adaptive output rate | Research only; both current modes target 60fps |
 | Motion estimation artifacts | Synthetic intermediate frames may contain visual errors, especially around occlusion and complex motion |
 
-This is a public beta, not a promise of universal format or hardware compatibility.
+Beta compatibility depends on the Mac and the video format.
 
 ## Development and feedback
 
-- [Technical overview & engineering case study](TECHNICAL_OVERVIEW.md) — architecture, measured trade-offs, experiments and open problems.
-- [Changelog](CHANGELOG.md) — changes between the two public betas.
+- [Technical overview & engineering case study](docs/TECHNICAL_OVERVIEW.md) — architecture, measured trade-offs, experiments and open problems.
+- [Changelog](CHANGELOG.md) — changes since Golden Gate.
 - [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues) — include the Mac model, memory, IINA/plugin version, video properties and steps to reproduce; share diagnostics only after reviewing them.
-- [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [Build and packaging guide](docs/BUILD.md)
+- [License](LICENSE) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md)
 
 2YA is the name of the project's orchestration, resource-management and video-delivery engine. Motion estimation uses MVTools via VapourSynth; the project does not claim authorship of those dependencies.
 
