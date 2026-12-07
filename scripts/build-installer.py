@@ -24,7 +24,7 @@ COMMANDS = (
     'Verify-Video-Engine.command',
 )
 DOCS = (
-    'BUILD.md', 'README.ko.md', 'RELEASE_NOTES.md', 'TECHNICAL_OVERVIEW.md',
+    'BUILD.md', 'README.en.md', 'RELEASE_NOTES.md', 'TECHNICAL_OVERVIEW.md',
     'TECHNICAL_OVERVIEW.ko.md', 'THIRD_PARTY_NOTICES.md',
 )
 DIAGRAMS = ('architecture', 'benchmark', 'flow', 'frames', 'transport')

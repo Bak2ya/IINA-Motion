@@ -2,7 +2,7 @@
 
 **엔지니어링 사례 연구 · 2YA.v01 / v0.5.0**
 
-[사용 안내](README.ko.md) · [English technical overview](TECHNICAL_OVERVIEW.md) · [공개 버전 변경 이력](../CHANGELOG.md)
+[사용 안내](../README.md) · [English technical overview](TECHNICAL_OVERVIEW.md) · [공개 버전 변경 이력](../CHANGELOG.md)
 
 실시간 보간을 어떻게 구현했고, 왜 현재의 구조를 선택했을까요? 이 문서는 초기 설계부터 실패한 실험, 개선 방법, 실측 결과와 아직 해결하지 못한 과제까지 기술적으로 정리합니다. 연구에서 가능성을 확인한 기능과 실제 공개판의 기능을 구분합니다.
 

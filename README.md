@@ -1,138 +1,136 @@
 # IINA-Motion
 
-**Real-time motion interpolation for IINA on macOS.**
+**macOS용 IINA에서 실시간 프레임 보간을 제공하는 플러그인.**
 
-`v0.5.0 · Beta` · `2YA.v01 engine` · `Apple Silicon` · `GPL-3.0-only`
+`v0.5.0 · 베타` · `2YA.v01 엔진` · `Apple Silicon` · `GPL-3.0-only`
 
-English | [한국어](docs/README.ko.md)
+한국어 | [English](docs/README.en.md)
 
-[GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases) · [Available beta (Golden Gate)](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
+[GitHub 릴리스](https://github.com/Bak2ya/IINA-Motion/releases)
 
-The v0.5.0 Installer release is pending.
+![원본 프레임 사이에 새 프레임을 생성하는 원리](docs/images/frames-ko.png)
 
-![Conceptual illustration of original and interpolated frames](docs/images/frames-en.png)
+*보간 원리를 설명하는 예시 이미지입니다. 실제 재생 화면이나 성능 측정 영상은 아닙니다.*
 
-*Illustration of the principle, not a screenshot or a measured playback demonstration.*
+## 주요 특징
 
-## What it does
+- **실시간 60fps 보간:** MVTools를 통해 움직임을 추정하고 중간 프레임을 생성합니다. 단순 프레임 반복과는 다릅니다.
+- **원본 해상도 유지:** 보간을 위해 해상도를 자동으로 낮추지 않습니다.
+- **원본 우선 재생:** 보간 영상을 준비하는 동안 원본을 재생하며 기존 음성과 자막을 유지합니다.
+- **두 가지 성능 모드:** 일상적인 감상에 적합한 효율 중심 모드와 더 어려운 영상을 위한 고성능 모드를 제공합니다.
+- **안전한 원본 복귀:** 처리 능력이 부족하거나 지원 범위를 벗어나면 무리하게 60fps를 적용하지 않습니다.
 
-- **Up to 60fps motion interpolation:** MVTools estimates motion and generates intermediate frames rather than simply repeating them.
-- **Source resolution preserved:** no automatic downscaling to make interpolation easier.
-- **Original-first playback:** IINA plays the source while the engine prepares video; original audio and subtitles remain in use.
-- **Two performance modes:** choose everyday efficiency or additional resources for more demanding supported video.
-- **Safe fallback:** unsupported or unsustainable interpolation returns to original playback rather than forcing 60fps.
+## 어떻게 동작하나요?
 
-## How it works
+![원본 재생, 백그라운드 보간 및 원본 복귀 흐름](docs/images/flow-ko.png)
 
-![Original playback, background preparation, and safe fallback](docs/images/flow-en.png)
+평소처럼 IINA에서 영상을 열면 됩니다. 2YA 엔진이 백그라운드에서 보간 영상 트랙을 준비하고, 안정적으로 공급할 수 있을 때 적용합니다. 처리량이나 시간축이 안전하지 않으면 현재 위치의 원본 영상으로 이어집니다. 원본 파일 자체를 수정하지 않습니다.
 
-Open a video in IINA as usual. The 2YA engine prepares an interpolated video track in the background and applies it when enough valid frames are ready. If supply or timing becomes unsafe, the original continues from the current playback position. The file itself is not rewritten.
+구현 방식과 개발 과정이 궁금하다면 [기술 개요 및 개발 사례 연구](docs/TECHNICAL_OVERVIEW.ko.md), [공개 버전 변경 이력](CHANGELOG.md)을 읽어 보세요.
 
-Curious about the architecture, experiments and why certain approaches failed? Read the [engineering case study](docs/TECHNICAL_OVERVIEW.md) or [public changelog](CHANGELOG.md).
+## 어떤 모드를 선택하면 되나요?
 
-## Choose a mode
-
-| | Normal (default) | High Performance |
+| | 일반 모드 (기본) | 고성능 모드 |
 |---|---|---|
-| Best for | Everyday watching alongside other apps | Focused viewing of demanding supported video |
-| Goal | Resource efficiency and smooth playback | Greater sustainable throughput within safe limits |
-| Target output | 60fps | 60fps |
-| Additional support | Standard and eligible extended formats | Also eligible FHD HEVC Main 10 |
-| Resource cost | Efficient automatic allocation | Can require more memory and compute |
+| 권장 사용 상황 | 다른 앱과 함께 일상적으로 감상 | 고부하 영상 감상에 집중 |
+| 목표 | 자원 효율과 부드러운 재생 | 안전한 자원 내 지속 처리 성능 확대 |
+| 보간 목표 | 60fps | 60fps |
+| 지원 범위 | 표준 및 조건을 충족한 확장 형식 | FHD HEVC Main 10 추가 지원 |
+| 자원 사용 | 효율적인 자동 할당 | 더 많은 메모리와 연산 자원 사용 가능 |
 
-Both modes share validated efficiency improvements. Mode changes take effect the next time interpolation starts; High Performance does not make every clip faster or enable 4K/HDR.
+두 모드 모두 검증된 공통 최적화를 활용합니다. 모드 변경은 다음 보간 시작부터 반영되며, 고성능을 선택한다고 모든 영상이 더 빨라지거나 4K/HDR 보간이 활성화되지는 않습니다.
 
-## Video compatibility
+## 영상 지원 범위
 
-**Support means eligibility for interpolation, not a guarantee of uninterrupted 60fps on every Mac or every clip.** Unsupported videos continue playing in IINA at their original rate and resolution.
+**지원은 보간을 시도할 수 있는 조건을 의미합니다. 모든 기기와 영상에서 중단 없는 60fps를 보장하는 것은 아닙니다.** 미지원 영상은 IINA에서 원본 해상도 및 프레임률로 재생합니다.
 
-| Input (SDR unless noted) | Size | Normal | High Performance |
+| 입력 영상 (별도 표기 없으면 SDR) | 해상도 | 일반 | 고성능 |
 |---|---|:---:|:---:|
-| H.264 / HEVC, 8-bit 4:2:0 | Standard pixel budget | Standard | Standard |
-| AV1, 8-bit 4:2:0 | Standard pixel budget | Conditional | Conditional |
-| VP9 Profile 0, 8-bit 4:2:0 | Standard pixel budget | Conditional | Conditional |
-| H.264, 8-bit wide | 2560 × 1080 | Extended | Extended |
-| H.264, 10-bit | Up to 1280 × 720 | Extended | Extended |
-| HEVC Main 10 | Up to 1280 × 720 | Extended | Extended |
-| HEVC Main 10 | Exactly 1920 × 1080 | Original | Extended |
-| Other formats beyond the pixel budget (e.g. QHD, 4K) | — | Original | Original |
-| HDR (including HDR10 and HLG) | — | Original | Original |
+| H.264 / HEVC 8비트 4:2:0 | 표준 픽셀 범위 | 표준 | 표준 |
+| AV1 8비트 4:2:0 | 표준 픽셀 범위 | 조건부 | 조건부 |
+| VP9 Profile 0 8비트 4:2:0 | 표준 픽셀 범위 | 조건부 | 조건부 |
+| H.264 8비트 와이드 | 2560 × 1080 | 확장 | 확장 |
+| H.264 10비트 | 최대 1280 × 720 | 확장 | 확장 |
+| HEVC Main 10 | 최대 1280 × 720 | 확장 | 확장 |
+| HEVC Main 10 | 정확히 1920 × 1080 | 원본 | 확장 |
+| 그 외 픽셀 범위 초과 영상 (QHD, 4K 등) | — | 원본 | 원본 |
+| HDR (HDR10, HLG 등) | — | 원본 | 원본 |
 
-**Standard:** within the standard format rules. **Conditional:** additional codec/timing rules. **Extended:** also requires at least 48 GiB and normal memory pressure. **Original:** no interpolation for the listed input.
+**표준:** 기본 형식 조건 충족. **조건부:** 코덱·시간축 추가 조건. **확장:** 추가로 48GiB 이상 및 정상 메모리 압력 필요. **원본:** 해당 입력 보간 미제공.
 
 <details>
-<summary>Detailed format and timing conditions</summary>
+<summary>상세 영상 형식 및 시간축 조건</summary>
 
-- Standard path: at most **2,073,600 pixels per frame**, even dimensions (both at least 64 pixels), square pixels, one video track, no rotation and embedded audio. A 1920 × 1080 frame fits this budget; it is a pixel budget, not a blanket width limit.
-- Fixed-rate inputs must be below 45fps; extended paths have the narrower limit below. Supported files must be 2 seconds to 12 hours long.
-- AV1: BT.709 limited-range SDR (matrix, primaries and transfer) and verified constant frame timing.
-- VP9: Profile 0, no alpha, BT.709 limited-range matrix, primaries/transfer either BT.709 or unspecified, and verified constant frame timing.
-- Extended formats: BT.709 limited-range SDR (matrix, primaries and transfer); verified constant frame timing at **30fps or lower**. The wide exception is 2560 × 1080 8-bit H.264; the FHD 10-bit exception is HEVC Main 10 in High Performance only. Actual format and resource checks still apply.
-- Supported variable-frame-rate material follows measured timestamps. Unsafe intervals are played as original video.
-- Output preserves source dimensions, bit depth and color signals for supported paths. This does not claim lossless re-encoding or artifact-free interpolation.
+- 표준 경로는 프레임당 **2,073,600픽셀 이하**, 가로·세로 각각 64픽셀 이상의 짝수 크기, 정사각 픽셀, 회전 정보 없음, 단일 영상 트랙 및 내장 오디오 기준입니다. 1920 × 1080은 이 픽셀 범위에 해당하며, 가로폭만 제한하는 방식은 아닙니다.
+- 고정 프레임률 입력은 45fps 미만이어야 하며, 확장 형식은 아래의 더 엄격한 제한을 적용합니다. 지원 파일 길이는 2초~12시간입니다.
+- AV1: BT.709 제한 범위 SDR(매트릭스·색 원색·전달 특성) 및 검증된 일정한 프레임 간격.
+- VP9: 알파 없는 Profile 0, BT.709 제한 범위 매트릭스, 색 원색·전달 특성은 BT.709 또는 미지정, 검증된 일정한 프레임 간격.
+- 확장 형식: BT.709 제한 범위 SDR(매트릭스·색 원색·전달 특성), **30fps 이하**의 검증된 일정한 프레임 간격. 와이드 예외는 2560 × 1080 8비트 H.264이며 FHD 10비트 예외는 고성능 모드의 HEVC Main 10입니다. 실제 형식 및 자원 검사를 함께 통과해야 합니다.
+- 지원되는 가변 프레임률 영상은 실측 타임스탬프를 따릅니다. 안전하지 않은 구간은 원본으로 재생합니다.
+- 지원 경로는 원본 해상도, 비트 심도, 색 신호를 유지합니다. 무손실 재인코딩이나 보간 왜곡이 전혀 없음을 보장하는 것은 아닙니다.
 
 </details>
 
-## Mac requirements
+## 시스템 요구 사항
 
-| Category | Current status |
+| 구분 | 현재 기준 |
 |---|---|
-| Tested environment | M4 Pro, 48 GB unified memory; IINA 1.5.1 |
-| Normal development target | Apple M1-class, 16 GB unified memory |
-| High Performance development target | Apple silicon Pro-class, about 32 GB unified memory |
-| Extended-format admission today | At least 48 GiB and normal memory pressure |
-| Below 48 GiB | Standard format path; resource demand observed |
-| Official minimum / recommended specs | Not yet established on the corresponding hardware |
+| 실제 검증 환경 | M4 Pro · 통합 메모리 48GB · IINA 1.5.1 |
+| 일반 모드 개발 목표 | Apple M1급 · 통합 메모리 16GB |
+| 고성능 모드 개발 목표 | Apple Silicon Pro급 · 통합 메모리 32GB급 |
+| 현재 확장 형식 활성 조건 | 48GiB 이상 · 정상 메모리 압력 |
+| 48GiB 미만 | 표준 형식 경로 사용 · 자원 사용량 관찰 |
+| 공식 최소·권장 사양 | 해당 하드웨어 실기 검증 후 확정 |
 
-The development targets are **not verified minimum requirements**. Actual resource use depends on the clip, other apps and the machine. A 32 GB Pro-class Mac does not automatically qualify for the current 48 GiB extended path.
+개발 목표는 **검증된 최소 사양이 아닙니다.** 실제 자원 사용량은 영상, 다른 앱의 부하 및 기기에 따라 달라집니다. Pro급 32GB 기기라고 해도 현재 48GiB 확장 형식 조건을 자동으로 충족하는 것은 아닙니다.
 
-Dependencies: stock [IINA](https://iina.io/), Python 3.10+, FFmpeg, VapourSynth, FFMS2 and MVTools. The installer reuses available Homebrew components.
+필요 구성요소: 순정 [IINA](https://iina.io/), Python 3.10 이상, FFmpeg, VapourSynth, FFMS2, MVTools. 설치 프로그램은 사용 가능한 Homebrew 구성요소를 재사용합니다.
 
-## Install, use, and recover
+## 설치와 복구
 
-### Install or update
+### 처음 설치하거나 업데이트할 때
 
-1. Obtain the v0.5.0 Installer ZIP and its SHA-256 file together. Check [GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases) for availability or [build a local Installer](docs/BUILD.md). Verify the ZIP against its own checksum, then extract the **entire archive**.
-2. Quit IINA and open `Install-IINA-Motion.command` from the extracted folder.
-3. Approve the plugin installation/update in IINA. Open the IINA-Motion sidebar from the Plugins menu and confirm the engine displays **2YA.v01**.
+1. [GitHub 릴리스](https://github.com/Bak2ya/IINA-Motion/releases)에서 v0.5.0 Installer ZIP과 SHA-256 파일을 받습니다. 체크섬을 확인한 뒤 ZIP 전체를 압축 해제합니다.
+2. IINA를 종료한 뒤 압축을 푼 폴더에서 `Install-IINA-Motion.command`를 실행합니다.
+3. IINA에서 플러그인 설치/업데이트를 승인합니다. 플러그인 메뉴에서 IINA-Motion 사이드바를 열고 엔진 **2YA.v01**이 표시되는지 확인합니다.
 
-### Everyday use
+### 일상적인 사용
 
-| Action | What to do |
+| 원하는 동작 | 사용 방법 |
 |---|---|
-| Automatic interpolation | Enable automatic interpolation in the sidebar |
-| Toggle interpolation | **Control + Shift + M** (default shortcut) |
-| Change mode | Choose Normal or High Performance; applied at the next interpolation start |
-| Check output | Look at the current FPS and status in the sidebar |
-| Report a problem | Optionally export a diagnostic ZIP from the sidebar |
+| 자동 보간 | 사이드바의 자동 보간 설정 활성화 |
+| 보간 켜기/끄기 | **Control + Shift + M** (기본 단축키) |
+| 성능 모드 변경 | 일반 또는 고성능 선택 → 다음 보간 시작부터 반영 |
+| 현재 보간 상태 확인 | 사이드바의 현재 FPS 및 상태 확인 |
+| 문제 제보 | 필요할 때 사이드바에서 상세 진단 ZIP 생성 |
 
-### Roll back or remove
+### 이전 버전으로 복구하거나 제거하기
 
-- **Rollback:** quit IINA, then use a saved previous Installer to restore its matching engine and plugin. [Golden Gate v0.4.40](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40) remains the public recovery point.
-- **Uninstall:** `Uninstall-IINA-Motion.command` previews the recovery-folder move. For actual removal, run with `--apply`, review the list and enter `REMOVE`.
+- **복구:** IINA를 종료한 뒤 보관한 이전 Installer로 해당 엔진과 플러그인을 함께 복원합니다. [Golden Gate v0.4.40](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)은 공개 복구 기준으로 유지됩니다.
+- **제거:** `Uninstall-IINA-Motion.command`는 복구 폴더로 옮길 항목을 미리 보여 줍니다. 실제 제거 시 `--apply`를 붙여 실행하고 목록을 확인한 뒤 `REMOVE`를 입력합니다.
 
-## Known limitations
+## 현재 제한 사항
 
-| Situation | What to expect |
+| 상황 | 동작 및 안내 |
 |---|---|
-| Initial preparation or seek | Original playback while interpolation prepares |
-| Expensive Main 10 scenes / competing work | Prepared frames may run out; original playback resumes |
-| Display synchronization becomes unstable | Return to original at the current position |
-| Some seeks | A second input may be necessary |
-| HDR, QHD/4K outside the supported budget | Original playback; no forced downscale |
-| Adaptive output rate | Research only; both current modes target 60fps |
-| Motion estimation artifacts | Synthetic intermediate frames may contain visual errors, especially around occlusion and complex motion |
+| 최초 보간 준비·탐색 | 준비가 끝날 때까지 원본 재생 |
+| 고부하 Main 10 장면·다른 작업과 경합 | 준비 영상이 소진되면 원본으로 복귀 |
+| 화면 동기 불안정 | 현재 위치에서 원본으로 복귀 |
+| 일부 탐색 | 같은 입력을 한 번 더 해야 할 수 있음 |
+| HDR, 지원 범위 밖 QHD·4K | 원본 재생, 강제 해상도 축소 없음 |
+| 적응형 출력 FPS | 연구 단계, 현재 두 모드는 60fps 목표 |
+| 모션 추정의 한계 | 가려지는 물체의 경계나 복잡한 움직임에서 보간 왜곡 가능 |
 
-Beta compatibility depends on the Mac and the video format.
+현재는 공개 베타입니다. 모든 영상 및 기기와의 호환성을 보장하지 않습니다.
 
-## Development and feedback
+## 개발 및 피드백
 
-- [Technical overview & engineering case study](docs/TECHNICAL_OVERVIEW.md) — architecture, measured trade-offs, experiments and open problems.
-- [Changelog](CHANGELOG.md) — changes since Golden Gate.
-- [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues) — include the Mac model, memory, IINA/plugin version, video properties and steps to reproduce; share diagnostics only after reviewing them.
-- [Build and packaging guide](docs/BUILD.md)
-- [License](LICENSE) · [Third-party notices](docs/THIRD_PARTY_NOTICES.md)
+- [기술 개요 및 개발 사례 연구](docs/TECHNICAL_OVERVIEW.ko.md) — 설계 방식, 실제 측정, 실패한 접근과 남은 기술 과제.
+- [공개 버전 변경 이력](CHANGELOG.md) — Golden Gate 이후 주요 변화.
+- [GitHub Issues](https://github.com/Bak2ya/IINA-Motion/issues) — Mac 모델, 메모리, IINA/플러그인 버전, 영상 속성 및 재현 방법을 알려 주세요. 진단 파일은 내용을 확인한 뒤 공유해 주세요.
+- [빌드 및 패키징 안내](docs/BUILD.md)
+- [라이선스](LICENSE) · [외부 구성요소 고지](docs/THIRD_PARTY_NOTICES.md)
 
-2YA is the name of the project's orchestration, resource-management and video-delivery engine. Motion estimation uses MVTools via VapourSynth; the project does not claim authorship of those dependencies.
+2YA는 자체 개발한 보간 처리 제어, 자원 관리 및 영상 공급 엔진의 이름입니다. 모션 추정은 VapourSynth와 MVTools를 활용하며, 외부 구성요소까지 자체 개발했다고 주장하지 않습니다.
 
 Copyright (c) 2026 BAK2YA · GPL-3.0-only.

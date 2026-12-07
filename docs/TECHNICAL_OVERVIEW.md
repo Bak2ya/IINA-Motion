@@ -2,7 +2,7 @@
 
 **Engineering notes and case studies · 2YA.v01 / v0.5.0**
 
-[User guide](../README.md) · [한국어 기술 문서](TECHNICAL_OVERVIEW.ko.md) · [Changelog](../CHANGELOG.md)
+[User guide](README.en.md) · [한국어 기술 문서](TECHNICAL_OVERVIEW.ko.md) · [Changelog](../CHANGELOG.md)
 
 This document explains how an original-first real-time interpolation pipeline evolved: the problems encountered, the alternatives tried, the measured trade-offs and the constraints that still matter. It is an account of engineering decisions, not a claim that every experiment shipped.
 

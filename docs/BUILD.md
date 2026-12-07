@@ -21,4 +21,4 @@ shasum -a 256 -c SHA256SUMS
 
 The video-engine check requires the tools listed in the [third-party notices](THIRD_PARTY_NOTICES.md). The file named `SHA256SUMS` covers this extracted package. The adjacent `.zip.sha256` covers this local ZIP. Published assets each have their own checksum on [GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases). Keep published archives and checksums paired with their original release.
 
-See the [installation and recovery guide](../README.md#install-use-and-recover), [한국어 안내](README.ko.md#설치와-복구), and the [engineering case study](TECHNICAL_OVERVIEW.md) ([한국어](TECHNICAL_OVERVIEW.ko.md)).
+See the [installation and recovery guide](README.en.md#install-use-and-recover), [한국어 안내](../README.md#설치와-복구), and the [engineering case study](TECHNICAL_OVERVIEW.md) ([한국어](TECHNICAL_OVERVIEW.ko.md)).
