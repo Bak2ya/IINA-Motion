@@ -243,9 +243,9 @@ try{
   const BRIDGE_REVISION = '2W.52';
   const ENGINE_DISPLAY_VERSION = '2YA.v01';
   const PROJECT_URL = 'https://github.com/Bak2ya/IINA-Motion';
-  const RELEASE_TAG = 'v' + VERSION;
+  const RELEASE_TAG = 'v0.5.1';
   const RELEASE_API = 'https://api.github.com/repos/Bak2ya/IINA-Motion/releases/tags/' + RELEASE_TAG;
-  const INSTALLER_ASSET = 'IINA-Motion-2W.52_Mac-Installer.zip';
+  const INSTALLER_ASSET = 'IINA-Motion-v0.5.1_Mac-Installer.zip';
   const BRIDGE_HOME = '~/Library/Application Support/IINA-Motion-Bridge/';
   const RUNTIME = BRIDGE_HOME + 'runtime/';
   const HELPER = RUNTIME + 'bridge_manager_2u.py';
