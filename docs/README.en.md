@@ -12,6 +12,8 @@
 
 *Illustration of the principle, not a screenshot or a measured playback demonstration.*
 
+**Plus** is the name BAK2YA gave to a custom interpolation configuration for IINA-Motion. BAK2YA modified and tuned the motion analysis settings and the way IINA-Motion supplies interpolated frames. The upstream MVTools software is unchanged. Plus is not an official MVTools product or version name.
+
 ## What it does
 
 - **Up to 60fps motion interpolation:** MVTools estimates motion and generates intermediate frames rather than simply repeating them.

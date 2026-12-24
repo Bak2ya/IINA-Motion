@@ -2,6 +2,8 @@
 
 Copyright (c) 2026 BAK2YA. [GPL-3.0-only](../LICENSE)
 
+**Plus** is the name BAK2YA gave to a custom interpolation configuration for IINA-Motion. BAK2YA modified and tuned the motion analysis settings and the way IINA-Motion supplies interpolated frames. The upstream MVTools software is unchanged. Plus is not an official MVTools product or version name.
+
 This guide covers v0.6.0 beta. The QHD Plus path uses the FFmpeg h264_videotoolbox encoder and requires hardware H.264 encoding. Validate the 3-second video batches, original-track fallback and audio continuity on IINA before publishing.
 
 Start in the Git checkout or source archive of IINA-Motion. The build uses Python 3.10+ and its standard library. The checkout supplies the packager at `scripts/build-installer.py`, engine and bridge in `src/engine/`, IINA plugin in `src/plugin/`, and Installer commands in `scripts/`.

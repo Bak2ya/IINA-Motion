@@ -2,6 +2,8 @@
 
 IINA-Motion project code is Copyright (c) 2026 BAK2YA and licensed under [GPL-3.0-only](../LICENSE). The 2W.52 local Installer ZIP contains the project's Python sources, shell scripts, IINA plugin sources and a ZIP of those same plugin sources, documentation, and a checksum manifest. The following external software retains its upstream terms. Its source code, binaries, libraries, and installers are supplied separately.
 
+**Plus** is the name BAK2YA gave to a custom interpolation configuration for IINA-Motion. BAK2YA modified and tuned the motion analysis settings and the way IINA-Motion supplies interpolated frames. The upstream MVTools software is unchanged. Plus is not an official MVTools product or version name.
+
 ## External software
 
 Versions below are from the tested system. The installer uses the tools already installed when they pass its checks. If it needs to install a dependency, Homebrew selects the version available at install time.
