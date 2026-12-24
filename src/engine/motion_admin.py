@@ -21,8 +21,8 @@ from bridge_runtime_preflight import BRIDGE_PATH, find_ffms_plugin
 
 PLUGIN_IDS = ('com.bak2ya.iina-motion-exp2e-playhead', 'com.bak2ya.iina-motion-interpolation')
 SESSION = re.compile(r'[0-9a-f]{24}')
-PLUGIN_VERSION = '0.5.0'
-REVISION = '2W.52'
+PLUGIN_VERSION = '0.6.0'
+REVISION = '2W.53'
 TOOLS = ('python3', 'ffmpeg', 'ffprobe', 'vspipe', 'vapoursynth')
 RECEIPT = 'install-receipt.json'
 

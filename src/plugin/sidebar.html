@@ -33,7 +33,14 @@
     .install-actions { display: flex; flex-wrap: wrap; gap: 6px; }
     button { font: inherit; cursor: pointer; }
     button:disabled { cursor: default; opacity: .55; }
-    #toggle { width: 100%; padding: 7px 10px; }
+    .control-name { display:flex; gap:6px; align-items:baseline; flex-wrap:wrap; }
+    .setting-name { cursor:pointer; word-break:keep-all; }
+    #playbackSettings #status { margin:0 0 7px; font-size:12px; font-weight:400;
+      color:color-mix(in srgb, CanvasText 75%, Canvas); line-height:1.45; }
+    #playbackSettings .setting-row:has(.switch) { min-height:34px; }
+    #playbackSettings fieldset { padding-top:4px; }
+    .switch { cursor:pointer; }
+    .switch:disabled { cursor:default; opacity:.6; }
     .secondary { display: flex; justify-content: space-between; gap: 8px; margin-top: 8px; }
     .secondary button { padding: 4px 6px; }
     #playbackSettings { margin: 12px 0; display: grid; gap: 2px; }
@@ -49,13 +56,13 @@
     .mode-name input { flex: none; width: 13px; height: 13px; margin: 0; accent-color: AccentColor; }
     #playbackSettings.neutral .mode-name input { accent-color: GrayText; }
     .mode-name input:disabled + label { color: color-mix(in srgb, CanvasText 70%, Canvas); }
-    .switch { appearance: none; flex: none; width: 30px; height: 18px; margin: 0;
+    .switch { appearance: none; flex: none; width: 44px; height: 26px; margin: 0;
       padding: 2px; border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
       border-radius: 18px; background: color-mix(in srgb, CanvasText 20%, transparent); }
-    .switch::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%;
+    .switch::before { content: ""; display: block; width: 20px; height: 20px; border-radius: 50%;
       background: white; box-shadow: 0 1px 2px #0003; }
     .switch:checked { background: AccentColor; border-color: AccentColor; }
-    .switch:checked::before { transform: translateX(12px); }
+    .switch:checked::before { transform: translateX(18px); }
     #playbackSettings :focus-visible { outline: 2px solid AccentColor; outline-offset: 2px; }
     .tip-trigger { display: inline-grid; place-items: center; width: 19px; height: 22px; padding: 0;
       color: color-mix(in srgb, CanvasText 70%, Canvas); background: none; border: 0; border-radius: 4px; }
@@ -92,15 +99,19 @@
   <header><h1>IINA-Motion</h1><small id="version"></small></header>
   <section id="playbackSettings" aria-label="보간 설정">
     <div class="setting-row">
+      <span class="control-name"><label class="setting-name" for="toggle">60fps 보간</label><kbd id="shortcutLabel"></kbd></span>
+      <input class="switch" id="toggle" type="checkbox" role="switch" disabled aria-describedby="status shortcutLabel">
+    </div>
+    <p id="status" role="status" aria-live="polite">연결 확인 중</p>
+    <div class="setting-row">
       <label class="setting-name" for="autoStart">자동 보간 시작</label>
       <span class="accessories">
-        <kbd id="shortcutLabel"></kbd>
         <button type="button" class="tip-trigger" aria-label="자동 보간 시작 도움말" aria-describedby="autoStartHelp">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.1a1.8 1.8 0 1 1 2.5 1.7c-.6.3-.8.6-.8 1.1m.1 2h0"/></svg>
         </button>
-        <span id="autoStartHelp" class="tooltip" role="tooltip" hidden>영상을 열면 자동으로 60fps 보간을 시작합니다. 수동 보간은 언제든 사용할 수 있습니다.</span>
+        <span id="autoStartHelp" class="tooltip" role="tooltip" hidden>다음 영상을 열 때 보간을 시작합니다. 현재 영상에는 영향을 주지 않습니다.</span>
         <input class="switch" id="autoStart" type="checkbox" role="switch" disabled
-          aria-describedby="autoStartHelp shortcutLabel">
+          aria-describedby="autoStartHelp">
       </span>
     </div>
     <fieldset aria-label="보간 재생 방식">
@@ -143,7 +154,6 @@
     <p id="shortcutStatus" role="status" hidden></p>
   </section>
   <section id="playback" aria-label="보간 재생">
-    <p id="status" aria-live="polite">연결 확인 중</p>
     <div id="position"></div>
     <dl id="media" hidden>
       <dt>원본 FPS</dt><dd id="sourceFPS">—</dd>
@@ -169,7 +179,6 @@
         <li>IINA-Motion 패널에서 <strong>연결 확인</strong>을 누릅니다.</li>
       </ol>
     </section>
-    <button id="toggle" type="button" disabled>60fps 켜기</button>
     <div class="secondary">
       <button id="choose" type="button" disabled>다른 영상 선택…</button>
       <button id="refresh" type="button">연결 확인</button>
@@ -200,11 +209,11 @@
       'activeMode','activeModeLabel']
       .map(id => [id, document.getElementById(id)]));
     const labels = {
-      checking:'연결 확인 중', idle:'원본 재생', preparing:'60fps 준비 중', playing:'60fps 보간 중',
+      checking:'연결 확인 중', idle:'원본 재생', preparing:'60fps 준비 중…', playing:'60fps 보간 중',
       engine_preparing:'보간 엔진 준비 중', source_analyzing:'원본 분석 중',
       first_av:'현재 위치 영상·오디오 생성 중', switching:'보간 재생으로 전환 중',
       seek_preparing:'탐색 위치 준비 중', source_rate:'원본 FPS 재생', adaptive_active:'적응형 재생',
-      restoring:'원본 복귀 중', finished:'재생 완료', failed:'보간 실패', unsupported:'원본 재생 · 보간 불가', in_use:'다른 창에서 사용 중'
+      restoring:'원본 복귀 중…', finished:'재생 완료', tail:'원본 재생 · 영상 끝부분', retrying:'원본 재생 · 보간 재준비 중', failed:'원본 재생 · 보간 실패', unsupported:'원본 재생 · 보간 불가', in_use:'다른 창에서 사용 중'
     };
     const modeLabels = {normal:'일반 모드',high:'고성능 모드',legacy:'기존 HLS'};
     const engineLabels = {
@@ -227,7 +236,11 @@
       const minutes = Math.floor(total / 60);
       return minutes + ':' + String(total % 60).padStart(2,'0');
     }
+    let last=null, pending=0;
     function draw(state) {
+      if (!Number.isSafeInteger(state.revision) || last && state.revision<=last.revision) return;
+      last=state;
+      clearTimeout(pending);
       connected = true;
       elements.version.textContent = state.version;
       const media = state.media || {};
@@ -275,35 +288,64 @@
       if (elements.shortcutLabel.textContent !== state.shortcutLabel) {
         elements.shortcutLabel.textContent = state.shortcutLabel || '';
       }
-      const engine = engineLabels[state.engineState] || engineLabels.checking;
+      const failed=(state.state18 || state.status)==='failed';
+      const engine = failed && state.engineState==='ready' ? '설치됨' :
+        engineLabels[state.engineState] || engineLabels.checking;
       elements.engineState.textContent = ['보간 엔진',state.bridgeRevision,engine].filter(Boolean).join(' · ');
       elements.installation.hidden = state.engineState==='checking' || state.engineState==='ready';
       elements.download.textContent = state.releaseState==='available' ? '보간 엔진 다운로드' : '공식 프로젝트 열기';
       elements.installHint.textContent = state.linkError || releaseLabels[state.releaseState] || releaseLabels.unchecked;
-      elements.status.textContent = labels[state.status] || labels.checking;
+      elements.status.textContent = labels[state.state18 || state.status] || labels.checking;
       // These two messages repeat the primary status in the normal 60fps routes.
       const details = state.detail || '';
-      const redundant = state.status==='playing' && ['60fps 보간 중','정상 보간 재생 · 60fps'].includes(details);
+      const redundant = state.status==='playing' && ['60fps 보간 중','정상 보간 재생 · 60fps','60fps 연속 보간 중'].includes(details) || state.restoring;
       elements.detail.textContent = redundant ? '' : details;
       elements.detail.hidden = !elements.detail.textContent;
       elements.localStreamHint.hidden=!(state.localStream && (state.status==='seek_preparing' || state.status==='switching'));
       elements.position.textContent = state.position === null ? '' :
         timestamp(state.position) + ' / ' + timestamp(state.duration);
-      elements.toggle.textContent = state.active ? '60fps 끄기' :
-        state.canStop ? '준비 취소' : '60fps 켜기';
-      elements.toggle.disabled = !(state.canStart || state.canStop);
+      elements.toggle.checked = state.requested === true;
+      elements.toggle.disabled = !!state.restoring || !(state.requested ? state.canStop : state.canStart);
       elements.choose.disabled = !state.canChoose;
       elements.refresh.disabled = !!state.busy || !!state.checking;
       elements.refresh.textContent = state.checking ? '확인 중…' : '연결 확인';
     }
-    elements.toggle.onclick = () => send('toggle');
+    function confirmRequest() {
+      clearTimeout(pending);
+      pending=setTimeout(function retry() {
+        connected=false;
+        // A delayed read must not lock out a stop. Never authorize a start from stale state.
+        elements.autoStart.disabled=true;
+        elements.toggle.disabled=!(last?.requested && last.canStop && !last.restoring);
+        elements.status.textContent=labels.checking;
+        elements.outputNumber.textContent='—';
+        elements.detail.hidden=true;
+        pending=setTimeout(retry,2000);
+        send('read_state');
+      },1200);
+    }
+    window.addEventListener('focus',()=>{if(last){confirmRequest();send('read_state');}});
+    elements.toggle.onchange = () => {
+      if (!last) return;
+      const value=elements.toggle.checked;
+      elements.toggle.checked=last.requested===true;
+      if (!connected && (value || !last.requested || !last.canStop || last.restoring)) return;
+      confirmRequest();
+      bridge.postMessage('action',{action:'set_playback',value,generation:last.generation,intentRevision:last.intentRevision});
+    };
     elements.choose.onclick = () => send('choose');
     elements.refresh.onclick = () => send('refresh');
     elements.report.onclick = () => send('report');
     elements.reveal.onclick = () => send('reveal');
     elements.export.onclick = () => send('export');
     elements.download.onclick = () => send('download');
-    elements.autoStart.onchange = () => send('set_auto_start',elements.autoStart.checked);
+    elements.autoStart.onchange = () => {
+      if(!last)return;
+      const value=elements.autoStart.checked;
+      elements.autoStart.checked=last.autoStart===true;
+      confirmRequest();
+      send('set_auto_start',value);
+    };
     elements.fastMode.onchange = () => send('set_performance',elements.fastMode.value);
     elements.smoothMode.onchange = () => send('set_performance',elements.smoothMode.value);
     elements.installGuide.onclick = () => {

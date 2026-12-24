@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-PLUGIN="$DIR/Resources/plugin/IINA-Motion-2W.52.iinaplgz"
+PLUGIN="$DIR/Resources/plugin/IINA-Motion-2W.53.iinaplgz"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -73,10 +73,10 @@ main() {
         die 'ZIP 전체를 압축 해제한 다음 그 폴더 안의 설치 파일을 실행해 주세요.'
     verify_bundle || die '파일 검사에 실패했습니다. ZIP을 다시 풀어 주세요.'
     if [[ "$mode" == check ]]; then
-        printf 'v0.5.1 설치 파일 검사를 통과했습니다.\n'
+        printf 'v0.6.0 설치 파일 검사를 통과했습니다.\n'
         return 0
     fi
-    printf 'IINA-Motion v0.5.1 · 2YA.v01\n'
+    printf 'IINA-Motion v0.6.0 · 2YA.v02\n'
 
     local python app result=3
     python=$(find_python || true)
@@ -107,7 +107,7 @@ main() {
     fi
     recover_startup "$python" || die '이전 플러그인의 시작 오류를 복구하지 못했습니다. 위 안내를 확인해 주세요.'
     open_plugin "$app" || die 'IINA의 플러그인 설치 화면을 열지 못했습니다. IINA 설정의 플러그인에서 패키지를 열어 주세요.'
-    printf '\nIINA 설치 창에서 IINA-Motion 0.5.0 설치 또는 업데이트를 확인해 주세요.\n'
+    printf '\nIINA 설치 창에서 IINA-Motion 0.6.0 설치 또는 업데이트를 확인해 주세요.\n'
     printf '취소했거나 창을 닫았다면 이 설치 파일을 다시 실행할 수 있습니다.\n'
 }
 

@@ -238,14 +238,14 @@ try{
 // after IINA confirms the target has loaded in this window.
 (function () {
   const { sidebar, menu, utils } = iina;
-  const VERSION = '0.5.0';
+  const VERSION = '0.6.0';
   const BRIDGE = '2W.4';
-  const BRIDGE_REVISION = '2W.52';
-  const ENGINE_DISPLAY_VERSION = '2YA.v01';
+  const BRIDGE_REVISION = '2W.53';
+  const ENGINE_DISPLAY_VERSION = '2YA.v02';
   const PROJECT_URL = 'https://github.com/Bak2ya/IINA-Motion';
-  const RELEASE_TAG = 'v0.5.1';
+  const RELEASE_TAG = 'v0.6.0';
   const RELEASE_API = 'https://api.github.com/repos/Bak2ya/IINA-Motion/releases/tags/' + RELEASE_TAG;
-  const INSTALLER_ASSET = 'IINA-Motion-v0.5.1_Mac-Installer.zip';
+  const INSTALLER_ASSET = 'IINA-Motion-v0.6.0_Mac-Installer.zip';
   const BRIDGE_HOME = '~/Library/Application Support/IINA-Motion-Bridge/';
   const RUNTIME = BRIDGE_HOME + 'runtime/';
   const HELPER = RUNTIME + 'bridge_manager_2u.py';
@@ -255,6 +255,21 @@ try{
     {key:'id', property:'sid', visibility:'sub-visibility'},
     {key:'secondID', property:'secondary-sid', visibility:'secondary-sub-visibility'}
   ];
+  // One writer per player. View revisions and media identities have separate lifetimes.
+  let mediaGeneration=0, viewRevision=0, intentRevision=0, previousIntent=false;
+  function requested() {
+    if (operation?.kind==='stop' || operation?.cancelled || native?.stopping) return false;
+    return !!(native || loaded || operation?.kind==='start');
+  }
+  function acceptPlayback(want) {
+    if (playerShutDown || typeof want!=='boolean' || want===requested() ||
+        operation?.kind==='stop' || operation?.cancelled || native?.stopping) return publish();
+    if (!want) {
+      if (autoSource) autoSource.attempted=true;
+      stopPlayback();
+    } else if (!drainingSession && !transition && !foreign) startPlayback();
+    publish();
+  }
   let phase = 'checking';
   let detail = '보조 엔진 확인 중';
   let installed = false;
@@ -495,6 +510,7 @@ try{
 
   function rememberSource(path) {
     if (path === (autoSource && autoSource.path)) return;
+    mediaGeneration++;
     if(resumePending?.path!==path) resumePending=null;
     autoSource = path ? {path, attempted:false, endLimit:Infinity, metadataAttempts:0} : null;
     sourceInfo = path ? mediaCache.get(path) || null : null;
@@ -658,7 +674,18 @@ try{
       const scope=metricScope();
       const outputFPS=fileReady && !transition && outputReading && outputReading.url===currentURL() &&
         outputReading.track===selectedVideoID() ? outputReading.fps : null;
+      const want=requested();
+      if (want!==previousIntent) {previousIntent=want;intentRevision++;}
+      const restoring=!!(native?.stopping || operation?.kind==='stop' || operation?.cancelled || drainingSession && !want && phase==='idle');
+      const actual=!!(native?.confirmed && native.window && matches(native.path) &&
+        selectedVideoID()===native.window.track && readNumberSafe('estimated-vf-fps')>=54) ||
+        !!(loaded && scope==='motion' && outputFPS>=54);
+      const state18=restoring ? 'restoring' : foreign && !want ? 'in_use' :
+        want ? (native?.indexed?.tail ? 'tail' : actual ? 'playing' : nativeMetrics?.switches>0 && native ? (native.window && selectedVideoID()!==native.originalTrack ? (native.seekAt!=null?'seek_preparing':'switching') : 'retrying') : 'preparing') :
+        (['playing','preparing','switching'].includes(status)?'idle':status);
       sidebar.postMessage('state', {
+        generation:mediaGeneration,revision:++viewRevision,intentRevision,
+        requested:want,actual,restoring,state18,
         version: VERSION, status,
         detail: coldSeek ? '탐색 위치의 영상과 오디오를 준비하고 있습니다.' :
           scheduledMode==='native' ? '원본 프레임률로 먼저 재생합니다. 보간이 준비된 후속 구간은 60fps로 이어집니다.' :
@@ -1143,6 +1170,7 @@ try{
   }
 
   function applyFastVideoSync(session, speed) {
+    release20(clock20,'reentry');
     if (session.mode!=='fast' || session.fastVideoSync || !fastVideoSyncEligible(session,speed) ||
         mpv.getString(FAST_VIDEO_SYNC)!=='audio') return false;
     mpv.set(FAST_VIDEO_SYNC,'display-resample');
@@ -1292,10 +1320,11 @@ try{
       return;
     }
     recordNativeEvent('add_begin');
-    const added=addTimedVideo(state.url);
+    const route=state.url;
+    const added=addTimedVideo(route);
     recordNativeEvent('add_return');
     const id=mpv.getNative('track-list')?.find(track=>track.type==='video' && track.external &&
-      track['external-filename']===state.url)?.id;
+      track['external-filename']===route)?.id;
     if (!added || !Number.isSafeInteger(id)) {
       if (Number.isSafeInteger(id)) removeNativeVideo(id);
       restoreIndexedOptions(session);
@@ -1322,6 +1351,7 @@ try{
     session.window={track:id,began:time,position:latest.pos,until_s:session.duration};
     state.progress=null;
     state.restarted=0;
+    state.base=0;
     state.initial={pos:latest.pos,at:time};
     state.seekBegan=0;
     state.failures=0;
@@ -1488,11 +1518,123 @@ try{
     },0);
   }
 
+  // Only the owner of an eligible fast-mode display override
+  // may smooth the audio clock estimate while the video chain rebuilds.
+  const clock20Enabled=true;
+  const localClock20='file-local-options/autosync';
+  let clock20=null;
+  function converged20(history,x) {
+    if (!Number.isFinite(x.pts)||!Number.isFinite(x.change)||!Number.isFinite(x.av)||
+        !Number.isFinite(x.audio)||Math.abs(x.av)>.042||Math.abs(x.pts-x.audio)>.095) {
+      history.length=0;return false;
+    }
+    const last=history[history.length-1];
+    if (last && (x.audio<=last.audio || x.pts<=last.pts || x.pts-last.pts>.24)) history.length=0;
+    history.push(x);
+    while (history.length>2 && x.pts-history[1].pts>=.36) history.shift();
+    const first=history[0];
+    if (history.length<4 || x.pts-first.pts<.36 || Math.abs(x.change)<.008) return false;
+    const values=history.map(s=>s.change);
+    return Math.max(...values)-Math.min(...values)<.0035;
+  }
+  function release20(lease,why) {
+    if (!lease || clock20!==lease) return;
+    clearInterval(lease.timer);
+    clock20=null;
+    if (playerShutDown || !fileReady || mediaGeneration!==lease.gen || !matches(lease.path)) return;
+    try {
+      if (mpv.getString(localClock20)==='1000') mpv.set(localClock20,'0');
+    } catch (_) {}
+  }
+  function begin20(session,reason) {
+    if (!clock20Enabled || !session.fastVideoSync || session.indexed || !session.window ||
+        !fileReady || playerShutDown || !matches(session.path) ||
+        !['manual','engine_disconnected','engine_unavailable','runway_end'].includes(reason)) return;
+    try {
+      if (clock20 || selectedVideoID()!==session.window.track || readFlagSafe('pause')!==false ||
+          readFlagSafe('seeking')!==false || !fastVideoSyncEligible(session,readNumberSafe('speed')) ||
+          mpv.getString(FAST_VIDEO_SYNC)!=='display-resample' || mpv.getString(localClock20)!=='0' ||
+          readNumberSafe('audio-delay')!==0 || !Number.isFinite(mpv.getNumber('total-avsync-change'))) return;
+      const lease={gen:mediaGeneration,path:session.path,history:[],ticks:0,original:session.originalTrack};
+      clock20=lease;
+      mpv.set(localClock20,'1000');
+      if (mpv.getString(localClock20)!=='1000') return release20(lease,'unavailable');
+      lease.timer=setInterval(()=>{
+        if (clock20!==lease) return;
+        try {
+          if (playerShutDown || !fileReady || lease.gen!==mediaGeneration || !matches(lease.path) ||
+              mpv.getString(localClock20)!=='1000' || selectedVideoID()!==lease.original ||
+              mpv.getString(FAST_VIDEO_SYNC)!=='audio' || readFlagSafe('pause')!==false ||
+              readFlagSafe('seeking')!==false || readNumberSafe('speed')!==1 || ++lease.ticks>=65)
+            return release20(lease,'boundary');
+          const x={pts:mpv.getNumber('time-pos'),audio:mpv.getNumber('audio-pts'),
+            av:mpv.getNumber('avsync'),change:mpv.getNumber('total-avsync-change')};
+          if (converged20(lease.history,x)) release20(lease,'settled');
+        } catch (_) {release20(lease,'error');}
+      },90);
+    } catch (_) { release20(clock20,'setup'); }
+  }
+
+  // Only the single local source verified at startup can supply the second segment.
+  function sourceTailEligible(path,id) {
+    if (!path || localPath(path)!==path || !matches(path)) return false;
+    try {
+      const videos=mpv.getNative('track-list').filter(t=>t.type==='video');
+      return videos.length===1 && videos[0].id===id && !videos[0].external &&
+        !videos[0].albumart && !videos[0].image && readNumberSafe('speed')===1;
+    } catch (_) { return false; }
+  }
+
+  // File-local queue only for software decoding. Restore only values we own.
+  const decodeQueue=[
+    ['vd-queue-max-samples','5'],
+    ['vd-queue-max-bytes','33554432'],
+    ['vd-queue-max-secs','0.18'],
+    ['vd-queue-enable','yes']
+  ];
+  function readQueueOption(n){return mpv.getString('file-local-options/'+n);}
+  function sameQueueValue(v,n){return v===n || (n!=='yes' && v!=null && Number(v)===Number(n));}
+  function releaseDecodeQueue(session){
+    const saved=session.decodeQueue;
+    session.decodeQueue=null;
+    if(!saved || playerShutDown || !fileReady || !matches(session.path))return;
+    for(const [n,value,old] of saved.slice().reverse()){
+      try{ if(sameQueueValue(readQueueOption(n),value))mpv.set('file-local-options/'+n,old); }catch(_){}
+    }
+  }
+  function enableDecodeQueue(session){
+    if(session.decodeQueue || !session.sourceTail || playerShutDown || !matches(session.path))return;
+    const stamp={hw:mpv.getString('hwdec'),current:mpv.getString('hwdec-current')};
+    try {
+      if(stamp.hw!=='no'||stamp.current!=='no'||readQueueOption('vd-queue-enable')!=='no')return;
+      const old=decodeQueue.map(([n,v])=>[n,v,readQueueOption(n)]);
+      if(old.some(x=>typeof x[2]!=='string' || !x[2]))return;
+      session.decodeQueue=[];
+      for (const [n,v,prev] of old){
+        session.decodeQueue.push([n,v,prev]);
+        mpv.set('file-local-options/'+n,v);
+        if(!sameQueueValue(readQueueOption(n),v))throw Error(n);
+      }
+    } catch (_) { releaseDecodeQueue(session); }
+  }
+
+  function discardPendingTrack(session) {
+    const w=session?.pendingTrack;
+    if (!w) return;
+    session.pendingTrack=null;
+    if (!playerShutDown && fileReady && w.gen===mediaGeneration && matches(session.path) &&
+        w.track!==selectedVideoID() && ownsWindow(w)) removeNativeVideo(w.track);
+  }
   function restoreNativeTrack(session, reason) {
+    discardPendingTrack(session);
+    releaseDecodeQueue(session);
+    if (session.sourceSegment) { session.window=session.sourceSegment; session.sourceSegment=null; }
+    begin20(session,reason);
     restoreFastVideoSync(session);
     const window=session.window;
     if (!window) return true;
-    if (fileReady && matches(session.path) && !playerShutDown) {
+    if (fileReady && matches(session.path) && !playerShutDown &&
+        (!window.sourceCut || ownsWindow(window))) {
       if (selectedVideoID()===window.track) {
         recordNativeEvent('original_select_begin');
         mpv.set('vid',String(session.originalTrack));
@@ -1514,9 +1656,138 @@ try{
     return true;
   }
 
+  // A published window is immutable. Its second EDL segment reads this same
+  // local source directly. The producer need not survive until that boundary.
+  let localOriginal = null;
+  function completedVideo(session, reason, code) {
+    const w=session.window || session.sourceSegment;
+    if (native!==session || !session.qhdWindow || session.indexed || session.mode!=='fast' ||
+        !w || !Number.isFinite(w.sourceCut) || !Number.isFinite(w.from_s) ||
+        !Number.isFinite(w.until_s) || !Number.isFinite(session.duration) ||
+        !session.sourceTail || w.epoch!==session.epoch && !session.sourceSegment ||
+        w.sourceCut<=w.from_s || w.sourceCut>w.until_s-1+.0001 || w.until_s>session.duration+.001 ||
+        !Number.isSafeInteger(w.track) || w.track===session.originalTrack || !w.address ||
+        (session.window && !session.confirmed) || session.stopping || playerShutDown ||
+        !fileReady || !matches(session.path) || !['engine_disconnected','engine_unavailable'].includes(reason) ||
+        code || session.seekRestorePending || session.retainedSeek || session.repairTarget ||
+        selectedVideoID()!==w.track) return false;
+    if (session.exhausted) return session.exhausted.generation===mediaGeneration && ownsWindow(w);
+    const pos=readNumberSafe('time-pos');
+    if (pos===null || pos<w.from_s || pos>=session.duration || w.until_s-w.from_s>12.001 ||
+        readFlagSafe('seeking')!==false || readFlagSafe('paused-for-cache')!==false ||
+        readNumberSafe('speed')!==1 || !ownsWindow(w)) return false;
+    session.exhausted={generation:mediaGeneration,track:w.track,cut:w.sourceCut,
+      since:Date.now(),last:pos,reason};
+    if (autoSource) autoSource.attempted=true;
+    discardPendingTrack(session);
+    recordNativeEvent('producer_ended');
+    try { if (iina.file.exists(session.cursor)) iina.file.delete(session.cursor); } catch (_) {}
+    // Do not issue additional cursor writes, jobs or startup requests.
+    if (session.sourceSegment) finishCompletedVideo(session,w);
+    else update('playing','준비된 보간 구간이 끝나면 원본으로 이어집니다.');
+    return true;
+  }
+  function ownsWindow(w) {
+    const tracks=mpv.getNative('track-list');
+    return Array.isArray(tracks) && tracks.some(t=>t.type==='video' && t.external &&
+      t.id===w.track && t['external-filename']===w.address);
+  }
+  function finishCompletedVideo(session,w) {
+    if (native!==session) return;
+    session.sourceSegment=w;
+    session.window=null;
+    session.confirmed=false;
+    restoreFastVideoSync(session);
+    recordNativeEvent('same_track_original');
+    nativeMetrics.selected_path='original';
+    nativeMetrics.last_fallback=session.exhausted.reason;
+    const reasons=nativeMetrics.fallback_reasons;
+    reasons[session.exhausted.reason]=(reasons[session.exhausted.reason]||0)+1;
+    nativeMetrics.fallbacks++;
+    clearInterval(session.timer);
+    native=null;
+    localOriginal=session;
+    session.timer=setInterval(()=>observeOriginal(session),NATIVE_POLL_MS);
+    update('source_rate','보간 공급이 끝나 원본으로 재생합니다.');
+  }
+  function releaseOriginal(session) {
+    if (!session || localOriginal!==session) return true;
+    if (!session.sourceSegment && session.window) {session.sourceSegment=session.window;session.window=null;}
+    if (!playerShutDown && fileReady && mediaGeneration===session.exhausted.generation && matches(session.path)) {
+      const w=session.sourceSegment;
+      if (ownsWindow(w)) {
+        if (!restoreNativeTrack(session,'source_only')) return false;
+      } else releaseDecodeQueue(session);
+      restoreResumeTrack(session);
+    }
+    clearInterval(session.timer);
+    localOriginal=null;
+    return true;
+  }
+  function playbackProgress(state,paused,pos) {
+    if (!Number.isFinite(pos)) return false;
+    if (paused || pos>state.last+.001) state.since=Date.now();
+    state.last=pos;
+    return Date.now()-state.since<450;
+  }
+  function observeOriginal(session) {
+    if (session!==localOriginal) return;
+    try {
+      const p=session.exhausted;
+      if (playerShutDown || !fileReady || p.generation!==mediaGeneration || !matches(session.path) ||
+          selectedVideoID()!==p.track) return releaseOriginal(session);
+      if (readFlagSafe('seeking') || readFlagSafe('eof-reached')) return;
+      if (!session.sourceSegment || !ownsWindow(session.sourceSegment) || readNumberSafe('speed')!==1) return releaseOriginal(session);
+      const pos=readNumberSafe('time-pos');
+      if (pos<p.cut-.05 || readFlagSafe('paused-for-cache') ||
+          !playbackProgress(p,paused(),pos)) releaseOriginal(session);
+    } catch (_) {releaseOriginal(session);}
+  }
+  function tickCompletedVideo(session) {
+    const p=session.exhausted, w=session.window;
+    try {
+      const pos=readNumberSafe('time-pos');
+      if (!w || !fileReady || !ownsWindow(w) || readFlagSafe('eof-reached') ||
+          p.generation!==mediaGeneration || !matches(session.path) ||
+          selectedVideoID()!==p.track || readNumberSafe('speed')!==1 ||
+          readFlagSafe('paused-for-cache') || readFlagSafe('seeking') ||
+          pos<w.from_s || !playbackProgress(p,paused(),pos))
+        return stopNative('source_only','원본 영상으로 복귀합니다.');
+      if (paused() || pos<p.cut) return;
+      // The reported fps is a rolling estimate. Check the timeline boundary,
+      // forward progress and departure from 60, not an immediate exact 24.
+      const rate=readNumberSafe('estimated-vf-fps');
+      if (rate && rate<59 && rate>22 && pos>p.cut && ownsWindow(w))
+        return finishCompletedVideo(session,w);
+      if (pos>=p.cut+.35) stopNative('source_only','원본 영상으로 복귀합니다.');
+    } catch (_) { stopNative('source_only','원본 영상으로 복귀합니다.'); }
+  }
+  function completedSeek() {
+    const session=localOriginal || (native?.exhausted ? native : null);
+    if (!session) return false;
+    const p=session.exhausted;
+    const window=session.sourceSegment || session.window;
+    if(!window || !fileReady || playerShutDown || !matches(session.path) ||
+        p.generation!==mediaGeneration || !ownsWindow(window)) return false;
+    const pos=readNumberSafe('time-pos');
+    if (pos!==null && pos>=p.cut && pos<session.duration && selectedVideoID()===p.track) {
+      p.last=pos;p.since=Date.now();
+      if (session===native && session.window) finishCompletedVideo(session,session.window);
+    } else if (session===localOriginal) releaseOriginal(session);
+    else stopNative('seek');
+    return true;
+  }
+
   async function stopNative(reason = 'manual', notice = '', code = '') {
     const session=native;
     if (!session) return;
+    try { if (completedVideo(session,reason,code)) return; } catch (_) {}
+    if (reason==='manual' && !session.stopping) {
+      session.stopping={reason,notice,code};
+      // The bridge is stopped after the original track has been restored.
+      if (autoSource) autoSource.attempted=true;
+      publish();
+    }
     if (!restoreNativeTrack(session,reason)) {
       // Auto selection is a recovery path if the saved built-in track changed.
       mpv.set('vid','auto');
@@ -1553,8 +1824,23 @@ try{
     } else {
       update(notice ? (unsupportedMedia(code)?'unsupported':'failed') : 'idle', notice || '원본 재생 중');
     }
+    const generation=mediaGeneration;
     await stopBridge(session.id);
     refresh();
+    if (reason==='manual') recheckNativeStop(session.id,generation,session.path);
+  }
+
+  function recheckNativeStop(id,generation,path) {
+    // An immediate status read can still see the worker winding down.
+    // Only the bridge may release ownership. Never replay an input.
+    for (const delay of [450,1250]) {
+      setTimeout(()=>{
+        if (playerShutDown || !fileReady || mediaGeneration!==generation ||
+            drainingSession!==id || native || loaded || operation || transition ||
+            checking || foreign || !matches(path)) return;
+        refresh();
+      },delay);
+    }
   }
 
   function writeNativeCursor(session, {pos,paused,speed}, seeking = false, defer = null) {
@@ -1576,6 +1862,8 @@ try{
   }
 
   function nativeSeek() {
+    discardPendingTrack(native);
+    if (completedSeek()) return;
     const session=native;
     if (session?.indexed) {
       if (playerShutDown || !fileReady || !matches(session.path)) return;
@@ -1594,6 +1882,14 @@ try{
       session.seekAt=state.seekBegan;
       const current=capture();
       if (current) writeIndexedCursor(session,current,true);
+      if (current && session.confirmed && session.window && !state.retiring &&
+          Math.abs(current.pos-(session.lastPosition??current.pos))>.5) {
+        let before=null;
+        try { before=JSON.parse(iina.file.read(session.folder+'indexed-status.json')); } catch (_) {}
+        const k=Math.floor(current.pos/2);
+        const warm=Array.isArray(before?.ready)&&before.ready.includes(k)&&before.ready.includes(k+1);
+        if (!warm || k<(state.base||0)) indexedFallback(session,'indexed_cold_seek',current);
+      }
       return;
     }
     if (!session || playerShutDown || !matches(session.path)) return;
@@ -1601,8 +1897,30 @@ try{
     if (session.seekAt===null) session.seekAt=Date.now();
     else if (session.seekRestorePending) nativeMetrics.coalesced_seeks++;
     nativeMetrics.seeks++;
+    if(session.sourceSegment) {
+      session.window=session.sourceSegment;
+      session.sourceSegment=null;
+    }
     const window=session.window;
     const position=readNumberSafe('time-pos');
+    if(window && session.qhdWindow && session.mode==='fast' && session.sourceTail &&
+       selectedVideoID()===window.track && !session.seekRestorePending &&
+       position!==null && position>window.until_s+.35 && position<session.duration) {
+      session.retainedSeek=null;
+      session.epoch++;
+      session.published=0;
+      session.seekTarget=null;
+      session.seekUncertain=false;
+      session.sourceSegment=window;
+      session.window=null;
+      session.confirmed=false;
+      restoreFastVideoSync(session);
+      nativeMetrics.outside_window_seeks++;
+      nativeMetrics.selected_path='original';
+      try { const now=capture(); if(now)writeNativeCursor(session,now,true); } catch (_) {}
+      update('source_rate','탐색 후 원본 재생 · 보간 준비 중');
+      return;
+    }
     if (session.mode==='fast' && window && session.confirmed && !session.seekRestorePending &&
         position!==null && Math.abs(position-(session.lastPosition ?? position))>=.35 &&
         position>=window.from_s+.35 && position<window.until_s-2.5) {
@@ -1675,6 +1993,25 @@ try{
     },0);
   }
 
+  function recheckWindowStart(session, next, now) {
+    if (!session.qhdWindow || now.paused || now.speed!==1 || !next ||
+        next.epoch!==session.epoch || !Number.isSafeInteger(next.serial) ||
+        next.serial<=session.published || session.recheckedSerial===next.serial ||
+        !Number.isFinite(next.from_s) || !Number.isFinite(now.pos)) return;
+    const wait=(next.from_s-now.pos)*1000;
+    if (wait<=0 || wait>NATIVE_POLL_MS+60) return;
+    // The ordinary timer can arrive several frames after the start. Re-read
+    // the live cursor and status once at the boundary. Never seek to it.
+    session.recheckedSerial=next.serial;
+    setTimeout(()=>{
+      if (native!==session || playerShutDown || !fileReady || session.stopping ||
+          session.epoch!==next.epoch || session.published>=next.serial ||
+          session.seekRestorePending || session.retainedSeek || !matches(session.path) ||
+          readFlagSafe('pause')!==false || readFlagSafe('seeking')!==false) return;
+      nativeTick(session);
+    },Math.ceil(wait)+8);
+  }
+
   function nativeTick(session) {
     if (native!==session || playerShutDown) return;
     if (session.indexed) {
@@ -1692,6 +2029,7 @@ try{
       return;
     }
     if (finishNativeAtEOF(session)) return;
+    if (session.exhausted) return tickCompletedVideo(session);
     const now=capture();
     if (!now || session.seekRestorePending) return;
     if (session.fastVideoSync) {
@@ -1765,9 +2103,30 @@ try{
       if (advance>0 && advance<2) nativeMetrics[session.confirmed?'motion_s':'original_s']+=advance;
     }
     session.lastPosition=position;
+    if (session.sourceSegment && selectedVideoID()!==session.sourceSegment.track) {
+      stopNative('track_changed');
+      return;
+    }
     if (session.window && selectedVideoID()!==session.window.track) {
       stopNative('track_changed');
       return;
+    }
+    if(!now.paused && session.window && session.confirmed && session.mode==='fast' && session.qhdWindow &&
+       session.sourceTail && position>=session.window.until_s-1 && selectedVideoID()===session.window.track){
+      const fps=readNumberSafe('estimated-vf-fps');
+      // Pin the transition to the original timeline.
+      // Observe the cadence externally. The mpv fps average can span the cut.
+      if(fps && fps<59 && fps>22 && position>=session.window.until_s-1) {
+        session.sourceSegment=session.window;
+        session.window=null;
+        session.confirmed=false;
+        restoreFastVideoSync(session);
+        nativeMetrics.selected_path='original';
+        update('source_rate','원본 재생 중');
+      } else if(position>=session.window.until_s-.65) {
+        stopNative('switch_failed','원본 영상 트랙을 복구하고 있습니다.');
+        return;
+      }
     }
     if (session.fastVideoSync && session.confirmed && session.window && !now.paused &&
         readFlagSafe('display-sync-active')===true) {
@@ -1779,7 +2138,9 @@ try{
       session.fastDisplaySample=null;
     }
     if (session.window && (position<session.window.from_s ||
-        position+Math.max(NATIVE_TAIL_S,now.speed*.5)>=session.window.until_s)) {
+        position+Math.max(NATIVE_TAIL_S,now.speed*.5)>=session.window.until_s &&
+         !(session.qhdWindow && session.confirmed && !now.paused && now.speed===1 &&
+           session.sourceTail && position>=session.window.until_s-1 && position<session.window.until_s-.65))) {
       restoreNativeTrack(session,'runway_end');
       if (session.mode==='smooth') resetNativeAdmission(session,3);
       update('source_rate','원본 재생 중 · 보간 준비 중');
@@ -1831,29 +2192,57 @@ try{
         return;
       }
       const next=status.window;
+      const held=session.pendingTrack;
+      if (held && (held.epoch!==session.epoch || held.gen!==mediaGeneration ||
+          !next || held.serial!==next.serial || held.from!==next.from_s ||
+          held.end!==next.until_s || !ownsWindow(held))) discardPendingTrack(session);
+      const registerEarly=next && position<next.from_s;
+      if (registerEarly && (session.pendingTrack || !session.sourceTail || now.speed!==1 ||
+          session.seekRestorePending || session.retainedSeek || session.sourceSegment ||
+          readFlagSafe('seeking')!==false || readFlagSafe('paused-for-cache')!==false ||
+          session.window && !session.confirmed)) return;
+      if (!deferred) recheckWindowStart(session,next,now);
       const runway=session.mode==='smooth' ? Math.max(4,now.speed*3) : Math.max(2.5,now.speed*2);
       if (deferred || now.paused || session.seekUncertain || Date.now()<session.retryAt ||
           !next || next.epoch!==session.epoch ||
           !Number.isSafeInteger(next.serial) || next.serial<=session.published ||
-          !(next.from_s>=0 && position>=next.from_s && next.until_s<=session.duration+.001) ||
+          !(next.from_s>=0 && position>=next.from_s-.45 && next.until_s<=session.duration+.001) ||
           next.until_s-position<runway ||
           session.window && session.window.until_s-position>3.5) return;
       const file=session.folder+'window-'+next.serial+'.mkv';
       if (!iina.file.exists(file)) return;
-      const previous=session.window;
-      session.published=next.serial;
+      const previous=session.window || session.sourceSegment;
+      if (!registerEarly) session.published=next.serial;
       const before=selectedVideoID();
       if (before!==(previous?.track || session.originalTrack)) {
         stopNative('track_changed');
         return;
       }
       recordNativeEvent('register_begin');
-      const onOriginalClock=addTimedVideo(file);
+      // mpv EDL fields are prefixed by their UTF-8 byte length. Paths may
+      // contain separators, percent signs, spaces or non-ASCII characters.
+      const encodeSegmentPath=x=>'%'+encodeURIComponent(x).replace(/%[0-9A-F]{2}/g,'.').length+'%'+x;
+      const sourceBoundary=session.sourceTail ? Math.floor((next.until_s-1)*12)/12 : null;
+      if (session.sourceTail && (!matches(session.path) || !Number.isFinite(sourceBoundary) ||
+          sourceBoundary<next.from_s+3 || next.until_s-next.from_s>12.001)) return;
+      const videoAddress=session.sourceTail ?
+        'edl://!no_chapters;'+encodeSegmentPath(file)+',0,'+sourceBoundary+',layout=this;'+encodeSegmentPath(session.path)+','+sourceBoundary : file;
+      const reservedTrack=session.pendingTrack;
+      if (reservedTrack && reservedTrack.address!==videoAddress) discardPendingTrack(session);
+      const onOriginalClock=!!session.pendingTrack || addTimedVideo(videoAddress);
       recordNativeEvent('register_return');
       const tracks=mpv.getNative('track-list');
       const track=Array.isArray(tracks) && tracks.find(t => t.type==='video' &&
-        t.external && sameMedia(t['external-filename'],file));
+        t.external && sameMedia(t['external-filename'],videoAddress));
       const latest=readNumberSafe('time-pos') ?? position;
+      if (registerEarly && onOriginalClock && track && Number.isSafeInteger(track.id) &&
+          selectedVideoID()===before && matches(session.path) && !readFlagSafe('seeking') &&
+          track['external-filename']===videoAddress && track.id!==before) {
+        session.pendingTrack={gen:mediaGeneration,epoch:next.epoch,serial:next.serial,
+          track:track.id,address:videoAddress,from:next.from_s,end:next.until_s};
+        return;
+      }
+      session.pendingTrack=null;
       if (!onOriginalClock || !track || !Number.isSafeInteger(track.id) || !matches(session.path) ||
           readFlagSafe('seeking') || latest<next.from_s || next.until_s-latest<Math.max(2,now.speed*1.5)) {
         if (track) removeNativeVideo(track.id);
@@ -1878,18 +2267,21 @@ try{
         stopNative('display_sync_unstable','화면 동기를 확인할 수 없어 원본으로 재생합니다.');
         return;
       }
+      if (session.qhdWindow && session.sourceTail)enableDecodeQueue(session);
       try { mpv.set('vid',String(track.id)); }
       finally { if (syncApplied && selectedVideoID()!==track.id) restoreFastVideoSync(session); }
       recordNativeEvent('select_return');
       if (selectedVideoID()!==track.id) {
+        releaseDecodeQueue(session);
         removeNativeVideo(track.id);
         nativeMetrics.switch_failures++;
         return;
       }
-      session.window={...next,track:track.id,began,position:latest,confirmDeadline:began+1200};
+      session.sourceSegment=null;
+      session.window={...next,track:track.id,address:videoAddress,sourceCut:sourceBoundary,began,position:latest,confirmDeadline:began+1200};
       session.confirmed=false;
       nativeMetrics.selected_path='transition';
-      if (previous && previous.track!==track.id) removeNativeVideo(previous.track);
+      if (previous && previous.track!==track.id && (!previous.sourceCut || ownsWindow(previous))) removeNativeVideo(previous.track);
       update('preparing','준비된 60fps 영상 적용 중');
     } catch (error) {
       if (!session.window) restoreFastVideoSync(session);
@@ -1902,6 +2294,7 @@ try{
   }
 
   async function startPlayback(choose = false) {
+    if (localOriginal && !releaseOriginal(localOriginal)) return;
     if (playerShutDown || operation || transition || resumePending || loaded || native || drainingSession || (checking && !compatible)) return;
     if (!installed || !compatible || foreign) {
       failPlayback(foreign ? '다른 창에서 IINA-Motion을 사용 중입니다.' : bridgeProblem || '보조 엔진을 설치해 주세요.');
@@ -1988,9 +2381,12 @@ try{
           cursor:'@data/motion-cursor-'+request.id+'.json',
           duration:data.duration_s,began:request.began,epoch:0,seekAt:null,published:0,
           window:null,confirmed:false,failedSwitches:0,retryAt:0,repairTarget:null};
+        native.qhdWindow=!indexed && mode==='fast' && performance==='high' &&
+          data.media?.width===2560 && data.media?.height===1440 && data.media?.fps===24;
         if (indexed) native.indexed={url:data.url,sourceDuration:data.source_duration_s,
           options:[],initial:null,restarted:0,seekBegan:0,progress:null,failures:0,runway:null,
           state:'original'};
+        native.sourceTail=native.qhdWindow && sourceTailEligible(original.path,originalTrack);
         nativeMetrics={switches:0,switch_failures:0,fallbacks:0,seeks:0,
           seek_restarts:0,outside_window_seeks:0,seek_repairs:0,confirmed_seek_repairs:0,
           ambiguous_seeks:0,observed_inside_window_seeks:0,original_seeks:0,coalesced_seeks:0,
@@ -2069,6 +2465,8 @@ try{
     if (native) return stopNative('manual',notice,code);
     if (operation && operation.kind === 'start') {
       operation.cancelled = true;
+      if(autoSource) autoSource.attempted=true;
+      publish();
       if (transition && operation.stream?.url===transition.url) {
         // Keep the worker alive until the player acknowledges its pending load.
         // This allows the original to be restored even when cancellation races loadfile.
@@ -2189,9 +2587,11 @@ try{
   }
 
   function fileDidEnd() {
+    if (localOriginal) {clearInterval(localOriginal.timer);localOriginal=null;}
     const indexedEnd=native?.indexed && !playerShutDown && fileReady &&
       matches(native.path) && readFlagSafe('eof-reached')===true;
     fileReady = false;
+    release20(clock20,'file-end');
     outputReading = null;
     outputReconfigurations++;
     if (transition) {
@@ -2207,6 +2607,7 @@ try{
       }
       finishLoad(transition, Error('player_closed'));
     }
+    mediaGeneration++;
     checkpoint(loaded,true);
     resumePending=null;
     if (native) stopNative(indexedEnd?'completed':'media_changed');
@@ -2222,10 +2623,14 @@ try{
 
   function sidebarAction(data) {
     switch (data && data.action) {
-      case 'start': startPlayback(); break;
+      case 'set_playback':
+        if (data.generation!==mediaGeneration || data.intentRevision!==intentRevision) { publish();break; }
+        acceptPlayback(data.value);break;
+      case 'start': acceptPlayback(true); break;
       case 'choose': startPlayback(true); break;
-      case 'stop': stopPlayback(); break;
+      case 'stop': acceptPlayback(false); break;
       case 'toggle': togglePlayback(); break;
+      case 'read_state': publish(); break;
       case 'refresh': refresh(true); break;
       case 'report': exportReport(); break;
       case 'reveal': revealReport(); break;
@@ -2484,8 +2889,7 @@ try{
     const now=Date.now();
     if(playerShutDown||operation?.kind==='stop'||operation?.cancelled||now-lastToggle<300)return;
     lastToggle=now;
-    if(loaded||native||operation?.kind==='start')return stopPlayback();
-    return startPlayback();
+    acceptPlayback(!requested());
   }
 
   function shortcutKey(value) {

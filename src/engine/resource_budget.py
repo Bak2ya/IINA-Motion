@@ -86,10 +86,16 @@ class ResourceBudget:
         return self.enforced and mac_memory_pressure_normal()
 
     @contextmanager
-    def claim(self, route, payload=0):
+    def claim(self, route, payload=0, *, plus=False):
         raw = route in ('raw_10bit', 'cfr_raw')
         cpu = route in ('raw_10bit','cfr_raw','cfr_ffv1','cfr_10bit','pts','duplicate','hls_source')
         estimated = WORKING_BYTES[route] + payload
+        if plus:
+            if route != 'cfr_raw' or payload > self.raw_limit or not self.extended_formats_allowed():
+                raise ResourceBusy()
+            # Account for the Plus vector fields, working frames and encoder.
+            # Keep the raw payload ceiling and the total admission limit intact.
+            estimated = 4096 * MIB + payload
         extended_raw = raw and payload > PREVIOUS_CFR_LIMIT
         if ((extended_raw and (payload > self.raw_limit or not self.extended_formats_allowed()))
                 or (route in ('cfr_10bit','raw_10bit') and not self.extended_formats_allowed())):

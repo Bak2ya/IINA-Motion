@@ -2,7 +2,7 @@
 
 **Real-time motion interpolation for IINA on macOS.**
 
-`v0.5.1 · Beta` · `2YA.v01 engine` · `Apple Silicon` · `GPL-3.0-only`
+`v0.6.0 · Beta` · `2YA.v02 engine` · `Apple Silicon` · `GPL-3.0-only`
 
 [한국어](../README.md) | English
 
@@ -35,7 +35,7 @@ Curious about the architecture, experiments and why certain approaches failed? R
 | Best for | Everyday watching alongside other apps | Focused viewing of demanding supported video |
 | Goal | Resource efficiency and smooth playback | Greater sustainable throughput within safe limits |
 | Target output | 60fps | 60fps |
-| Additional support | Standard and eligible extended formats | Also eligible FHD HEVC Main 10 |
+| Additional support | Standard and eligible extended formats | Eligible FHD HEVC Main 10 and QHD Plus |
 | Resource cost | Efficient automatic allocation | Can require more memory and compute |
 
 Both modes share validated efficiency improvements. Mode changes take effect the next time interpolation starts; High Performance does not make every clip faster or enable 4K/HDR.
@@ -53,10 +53,17 @@ Both modes share validated efficiency improvements. Mode changes take effect the
 | H.264, 10-bit | Up to 1280 × 720 | Extended | Extended |
 | HEVC Main 10 | Up to 1280 × 720 | Extended | Extended |
 | HEVC Main 10 | Exactly 1920 × 1080 | Original | Extended |
-| Other formats beyond the pixel budget (e.g. QHD, 4K) | — | Original | Original |
+| H.264 8-bit 24 fps Plus | 2560 × 1440 | Original | Extended |
+| Other formats beyond the pixel budget (e.g. 4K) | — | Original | Original |
 | HDR (including HDR10 and HLG) | — | Original | Original |
 
 **Standard:** within the standard format rules. **Conditional:** additional codec/timing rules. **Extended:** also requires at least 48 GiB and normal memory pressure. **Original:** no interpolation for the listed input.
+
+For QHD, the engine prepares three seconds at a time and groups up to 12 seconds for playback. The original plays during preparation. Automatic fallback can briefly stall the picture and a seek can interrupt audio.
+
+**Plus eligibility** requires at least 48 GiB of memory, normal memory pressure, and constant 24.000 fps H.264 8-bit 4:2:0 SDR with a limited-range BT.709 matrix. Both modes accept 1920 × 1080 with BT.709 or unspecified primaries and transfer. High Performance can also attempt 2560 × 1440 with explicit BT.709 primaries and transfer. This excludes 23.976 fps.
+
+The original video plays during preparation. Audio and subtitles stay on the original source. Preparation time varies with hardware and scene complexity. Playback can return to the original if processing falls behind or memory is tight.
 
 <details>
 <summary>Detailed format and timing conditions</summary>
@@ -90,16 +97,16 @@ Dependencies: stock [IINA](https://iina.io/), Python 3.10+, FFmpeg, VapourSynth,
 
 ### Install or update
 
-1. Download the v0.5.1 Installer ZIP and its SHA-256 file from [GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases). Verify the checksum and extract the entire ZIP.
+1. Download the published Installer ZIP and its SHA-256 file from [GitHub Releases](https://github.com/Bak2ya/IINA-Motion/releases). Verify the checksum and extract the entire ZIP.
 2. Extract the ZIP and open `0_START_HERE.html` in the extracted folder. Quit IINA and open `Install-IINA-Motion.command` from the extracted folder.
-3. Approve the plugin installation/update in IINA. Open the IINA-Motion sidebar from the Plugins menu and confirm the engine displays **2YA.v01**.
+3. Approve the plugin installation/update in IINA. Open the IINA-Motion sidebar from the Plugins menu and confirm the engine displays **2YA.v02**.
 
 ### Everyday use
 
 | Action | What to do |
 |---|---|
-| Automatic interpolation | Enable automatic interpolation in the sidebar |
-| Toggle interpolation | **Control + Shift + M** (default shortcut) |
+| Automatic interpolation | Use the auto-start switch to choose what happens when you open a video |
+| Toggle interpolation | For the current video, use the 60fps switch or **Control + Shift + M** (default shortcut) |
 | Change mode | Choose Normal or High Performance; applied at the next interpolation start |
 | Check output | Look at the current FPS and status in the sidebar |
 | Report a problem | Optionally export a diagnostic ZIP from the sidebar |
@@ -110,6 +117,8 @@ Dependencies: stock [IINA](https://iina.io/), Python 3.10+, FFmpeg, VapourSynth,
 - **Uninstall:** `Uninstall-IINA-Motion.command` previews the recovery-folder move. For actual removal, run with `--apply`, review the list and enter `REMOVE`.
 
 ## Known limitations
+
+Select High Performance before starting QHD interpolation. On eligible single-track local files, the original video can continue on the same track when prepared footage runs out. Seeking or resuming playback can briefly interrupt sound or picture. Turn off interpolation for the current file if the issue persists. Performance with additional shaders depends on the Mac and settings.
 
 | Situation | What to expect |
 |---|---|

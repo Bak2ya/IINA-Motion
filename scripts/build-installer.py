@@ -92,7 +92,7 @@ def main():
         stage = work / 'stage'
         files = stage_installer(stage)
         subprocess.run([sys.executable, '-B', str(stage / 'Resources/engine/bridge_install.py'), 'check'], check=True)
-        name = 'IINA-Motion-v0.5.1_Mac-Installer.zip'
+        name = 'IINA-Motion-v0.6.0_Mac-Installer.zip'
         archive_path = work / name
         with ZipFile(archive_path, 'x', ZIP_DEFLATED) as archive:
             for relative in files:

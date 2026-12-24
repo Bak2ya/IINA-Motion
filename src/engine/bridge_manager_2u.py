@@ -34,8 +34,8 @@ LOCK = HOME/'bridge.lock'
 CODE = RUNTIME/'experiment2u_integrated.py'
 LAST_FAILURE = HOME/'last_failure.json'
 VERSION = '2W.4'
-REVISION = '2W.52'
-ENGINE_DISPLAY_VERSION = '2YA.v01'
+REVISION = '2W.53'
+ENGINE_DISPLAY_VERSION = '2YA.v02'
 SESSION_ID = re.compile(r'[0-9a-f]{24}')
 
 class BridgeError(Exception):

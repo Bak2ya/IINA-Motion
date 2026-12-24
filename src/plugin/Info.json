@@ -1,7 +1,7 @@
 {
   "name": "IINA-Motion",
   "identifier": "com.bak2ya.iina-motion-exp2e-playhead",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "entry": "main.js",
   "permissions": [
     "network-request",

@@ -41,6 +41,75 @@ if flow.num_frames < first+need:
 core.std.Trim(flow,first=first,length=need).set_output()
 '''
 
+STREAM_INPUT = """import ctypes
+import sys
+import time
+data=sys.stdin.buffer
+header=data.readline(512).split()
+# These 8-bit planar variants share the same byte layout. Siting is carried
+# separately to the encoder; copying the planes does not shift chroma samples.
+if (not header or header[0]!=b'YUV4MPEG2' or not {b'C420jpeg',b'C420mpeg2',b'C420paldv'}.intersection(header)
+        or (b'XCOLORRANGE=FULL' in header) != globals().get('SOURCE_FULL_RANGE', False)):
+    raise RuntimeError('Unexpected raw YUV420 header')
+fields={part[:1]:part[1:] for part in header[1:]}
+w=int(fields[b'W'])
+h=int(fields[b'H'])
+if w<2 or h<2 or w%2 or h%2:
+    raise RuntimeError('Invalid source dimensions')
+size=w*h*3//2
+import threading
+lock=threading.RLock()
+complete=False
+frames=[]
+# The six-frame handles are on the common 24/60 grid.
+count=round((PRE_ROLL+DURATION+0.25)*24)
+if count<1 or size*count>RAW_INPUT_LIMIT:
+    raise RuntimeError('oversized raw clip')
+def receive(n):
+    with lock:
+        while len(frames)<=n:
+            if data.readline(512)!=b'FRAME\\n':raise RuntimeError('Missing frame')
+            buf=data.read(size)
+            if len(buf)!=size:raise RuntimeError('Incomplete raw frame')
+            frames.append(buf)
+def finish():
+    global complete
+    with lock:
+        if complete:return
+        drain()
+        complete=True
+def drain():
+    receive(count-1)
+    if data.read(1):raise RuntimeError('excess raw data')
+    print('MOTION_RAW_INPUT_READY',time.monotonic(),len(frames)*size,file=sys.stderr,flush=True)
+source=core.std.BlankClip(width=w,height=h,format=vs.YUV420P8,
+                         length=count,fpsnum=FPS_NUM,fpsden=FPS_DEN)
+def select_frame(n,f):
+    receive(n)
+    if n>=count-8:finish()
+    output=f.copy()
+    origin=ctypes.cast(ctypes.c_char_p(frames[n]),ctypes.c_void_p).value
+    for plane in range(3):
+        width=w if plane==0 else w//2
+        height=h if plane==0 else h//2
+        stride=output.get_stride(plane)
+        target=output.get_write_ptr(plane).value
+        if stride==width:
+            ctypes.memmove(target,origin,width*height)
+        else:
+            for row in range(height):
+                ctypes.memmove(target+row*stride,origin+row*width,width)
+        origin+=width*height
+    return output
+
+source=core.std.ModifyFrame(source,clips=source,selector=select_frame)"""
+PLUS_MOTION = """core.num_threads=min(14 if w==2560 else 12,core.num_threads)
+core.max_cache_size=2560 if w==2560 else 2048
+sup=core.mv.Super(source,pel=2,sharp=1)
+bw=core.mv.Analyse(sup,isb=True,blksize=16,overlap=4,search=3,searchparam=2,pelsearch=2,chroma=True,truemotion=False)
+fw=core.mv.Analyse(sup,isb=False,blksize=16,overlap=4,search=3,searchparam=2,pelsearch=2,chroma=True,truemotion=False)
+flow=core.mv.FlowFPS(source,sup,bw,fw,num=60,den=1,blend=False,mask=2,ml=100)
+"""
 RAW_INPUT_LIMIT = LEGACY_RAW_LIMIT
 RAW_INPUT_SCRIPT = """import ctypes
 import sys
@@ -189,6 +258,16 @@ def ffms_env():
 class ObsoletePrewarm(Exception):
     pass
 
+
+PLUS_SCRIPT = (RAW_VIRTUAL_SCRIPT[:RAW_VIRTUAL_SCRIPT.index('sup=core.mv.Super')] +
+               PLUS_MOTION + RAW_VIRTUAL_SCRIPT[RAW_VIRTUAL_SCRIPT.index('first=round'):])
+
+# A terminal segment can have fewer than six trailing frames. Read its
+# bounded input to EOF and check actual neighbour coverage before publishing.
+PLUS_TAIL_SCRIPT = PLUS_SCRIPT.replace(
+    'sup=core.mv.Super',
+    'if (round((PRE_ROLL+DURATION)*60)-1)*24 > (len(frames)-1)*60: raise RuntimeError("Missing final neighbour")\nsup=core.mv.Super')
+PLUS_SCRIPT = PLUS_SCRIPT.replace(RAW_INPUT_SCRIPT,STREAM_INPUT)
 
 class PerformanceLimit(RuntimeError):
     def __init__(self):
@@ -368,6 +447,8 @@ class SegmentEngine:
     def video_claim(self, route, payload=0):
         if self.resources is None:
             return contextlib.nullcontext()
+        if route == 'cfr_raw' and getattr(self, 'use_plus', False):
+            return self.resources.claim(route, payload, plus=True)
         return self.resources.claim(route, payload)
 
     def enable_raw_input(self, source_width, source_height):
@@ -391,7 +472,8 @@ class SegmentEngine:
                     return proc
 
                 decoder=launch(decode_args,stdout=subprocess.PIPE,stderr=decode_log) if decode_args else None
-                vsp=launch([self.vspipe,'-c','y4m',str(script),'-'],
+                requests = (['-r','20'] if getattr(self,'use_plus',False) and self.width==2560 else [])
+                vsp=launch([self.vspipe,*requests,'-c','y4m',str(script),'-'],
                            stdin=decoder.stdout if decoder else subprocess.DEVNULL,
                            stdout=subprocess.PIPE,stderr=vs_log,env=self.env)
                 if decoder:
@@ -408,6 +490,8 @@ class SegmentEngine:
                 raise RuntimeError(f'Decode={decode_rc}, VSPipe={vs_rc}, FFmpeg={mux_rc}: {message}')
             if decode_args:
                 match=re.search(r'MOTION_RAW_INPUT_READY ([0-9.]+) ([0-9]+)',(work/'vspipe.log').read_text(errors='replace'))
+                if not match and getattr(self,'use_plus',False):
+                    raise RuntimeError('incomplete input validation')
                 if match:
                     if self.resources is not None:
                         self.resources.record_payload(int(match[2]))
@@ -426,11 +510,16 @@ class SegmentEngine:
 
     def motion_mux(self, output, start, length):
         filter_args=['-vf',self.motion_color_filter] if self.motion_color_filter else []
+        key_interval = '120'
+        codec = ['libx264','-preset','ultrafast','-tune','zerolatency','-crf','25']
+        if getattr(self,'use_plus',False) and self.width == 2560:
+            codec = ['h264_videotoolbox','-allow_sw','0','-realtime','1','-b:v','54000000','-bf','0',
+                     '-profile:v','constrained_baseline','-coder','cavlc','-max_ref_frames','1','-max_slice_bytes','32768']
+            key_interval = '15'
         return [self.ffmpeg,'-hide_banner','-nostdin','-y','-v','error',
                 '-f','yuv4mpegpipe','-i','pipe:0','-map','0:v:0',
-                '-an',*filter_args,'-c:v','libx264','-preset','ultrafast','-tune','zerolatency',
-                '-crf','25','-pix_fmt',self.motion_pixel_format,*self.motion_color_args,'-fps_mode','cfr','-r','60',
-                '-g','120','-keyint_min','120','-sc_threshold','0',
+                '-an',*filter_args,'-c:v',*codec,'-pix_fmt',self.motion_pixel_format,*self.motion_color_args,'-fps_mode','cfr','-r','60',
+                '-g',key_interval,'-keyint_min',key_interval,'-sc_threshold','0',
                 '-frames:v',str(round(length*60)),
                 '-output_ts_offset',f'{start:.3f}',
                 '-muxdelay','0','-muxpreload','0','-f','mpegts',str(output)]
@@ -508,7 +597,8 @@ class SegmentEngine:
                 start_rel=i*SEGMENT_SECONDS
                 abs_start=self.origin+start_rel
                 length=min(SEGMENT_SECONDS,self.duration-start_rel)
-                preroll=min(1.0,abs_start)
+                context24 = getattr(self,"context24",1.0) if self.fps==24 and (SEGMENT_SECONDS==2 or (SEGMENT_SECONDS==3 and getattr(self,"use_plus",False) and self.width==2560)) and self.verify_cfr else 1.0
+                preroll=min(context24,abs_start)
                 work=Path(tempfile.mkdtemp(prefix='seg%03d-'%i,dir=self.root))
                 errlog=work/'ffmpeg.log'
                 t0=time.monotonic()
@@ -544,13 +634,15 @@ class SegmentEngine:
                         self.render_pts_segment(work,tmp,start_rel,length)
                     else:
                         decode_start=abs_start-preroll
-                        decode_length=length+preroll+1.0
+                        decode_length=length+preroll+context24
                         clip=work/'source.ffv1.mkv'
                         filters=self.video_filter
                         if self.verify_cfr:
                             filters='showinfo=checksum=0,'+filters
                         trace=['-v','info','-debug_ts'] if self.verify_cfr else ['-v','error']
-                        pre=[self.ffmpeg,'-hide_banner','-nostdin','-nostats','-y',*trace,
+                        # Keep the decoder from competing with motion analysis for every core.
+                        decode_threads = ['-threads','4'] if getattr(self,'use_plus',False) and self.width==2560 else []
+                        pre=[self.ffmpeg,'-hide_banner','-nostdin','-nostats','-y',*trace,*decode_threads,
                              '-ss',f'{decode_start:.5f}','-i',str(self.source),
                              '-t',f'{decode_length:.5f}','-map','0:v:0','-an',
                              '-vf',filters,
@@ -579,6 +671,9 @@ class SegmentEngine:
                                     raw_limit = expected if self.resources is not None and self.resources.enforced else RAW_INPUT_LIMIT
                                     shape = f'EXPECTED_SHAPE={(self.width, raw_height - 2)!r}\n' if ten_bit else ''
                                     body = CFR_TEN_BIT_SCRIPT if ten_bit else RAW_VIRTUAL_SCRIPT
+                                    if getattr(self,'use_plus',False):
+                                        near_end = start_rel+length+context24 > self.duration
+                                        body = PLUS_TAIL_SCRIPT if near_end else PLUS_SCRIPT
                                     script.write_text(prefix+f'RAW_INPUT_LIMIT={raw_limit}\n'+shape+
                                                       f'SOURCE_FULL_RANGE={self.source_full_range!r}\n'+body,
                                                       encoding='utf-8')

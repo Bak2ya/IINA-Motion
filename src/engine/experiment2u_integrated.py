@@ -991,7 +991,7 @@ SDR_TRANSFERS = {None, 'unknown', 'bt709', 'smpte170m', 'bt470bg', 'gamma22',
                  'gamma28', 'bt2020-10', 'bt2020-12', 'iec61966-2-1'}
 
 
-def bridge_video_width(meta, *, extended_formats=False, high_fhd=False):
+def bridge_video_width(meta, *, extended_formats=False, high_fhd=False, qhd_candidate=False):
     codec=meta.get('codec_name')
     if codec not in ('h264','hevc','av1','vp9'):
         raise RuntimeError('bridge_unsupported_codec')
@@ -1009,7 +1009,7 @@ def bridge_video_width(meta, *, extended_formats=False, high_fhd=False):
         meta.get(key)=='bt709' for key in ('color_space','color_transfer','color_primaries'))
     validated_wide=(codec=='h264' and pix_fmt=='yuv420p' and bt709_limited and (width,height)==(2560,1080))
     if (width < 64 or height < 64 or width%2 or height%2 or
-            (width*height>BRIDGE_PIXEL_BUDGET and not (validated_wide and extended_formats))):
+            (width*height>BRIDGE_PIXEL_BUDGET and not ((validated_wide or (qhd_candidate and codec=="h264" and pix_fmt=="yuv420p" and bt709_limited and (width,height)==(2560,1440))) and extended_formats))):
         raise RuntimeError('bridge_unsupported_resolution')
     main10 = codec == 'hevc' and meta.get('profile') == 'Main 10'
     ten_bit_size = (width <= 1280 and height <= 720 or
@@ -1108,7 +1108,9 @@ def run(ns):
             hevc10 = ten_bit and meta.get('codec_name') == 'hevc'
             high_fhd = bool(extended and hevc10 and resources.performance == 'high' and
                             (meta['width'], meta['height']) == (1920, 1080))
-            width=bridge_video_width(meta,extended_formats=extended,high_fhd=high_fhd)
+            fast_cfr = native_track and not ns.indexed_video and not ns.smooth_playback and ns.video_segment_seconds==2
+            qhd = fast_cfr and extended and resources.performance=="high" and (meta["width"],meta["height"])==(2560,1440)
+            width=bridge_video_width(meta,extended_formats=extended,high_fhd=high_fhd,qhd_candidate=qhd)
             if not native_track:
                 audio_map=bridge_audio_map(meta,ns.audio_stream_index)
             rate, cadence=verified_cadence(ffprobe,src,duration,meta,fps,ns.source_cadence_cache)
@@ -1122,15 +1124,29 @@ def run(ns):
                 source_info['timeline']='pts'
             else:
                 raise RuntimeError('bridge_timeline_analysis_required')
+            plus = bool(fast_cfr and not pts_video and fps==24 and
+                        meta.get("codec_name")=="h264" and meta.get("pix_fmt")=="yuv420p" and
+                        meta.get("color_range")=="tv" and
+                        meta.get("color_space")=="bt709" and
+                        all(meta.get(k) in ("bt709",None,"unknown") for k in ("color_transfer","color_primaries")) and
+                        (qhd or (width,meta["height"])==(1920,1080)) and resources.extended_formats_allowed())
+            if qhd and not plus:
+                raise RuntimeError("bridge_unsupported_cadence")
             if hevc10 and pts_video:
                 raise RuntimeError('bridge_unsupported_cadence')
             if (ten_bit or wide) and not pts_video and fps>30:
                 raise RuntimeError('bridge_unsupported_fps')
-            if (ten_bit or wide or meta.get('codec_name') in ('av1','vp9')) and not pts_video:
+            if (plus or ten_bit or wide or meta.get('codec_name') in ('av1','vp9')) and not pts_video:
                 # Matroska can report the audio tail as the whole file's length.
                 # The last decoded video frame must still have a neighbour for FlowFPS.
                 meta={**meta,'duration':probe_video_tail(ffprobe,src,duration,meta['index'])}
             ns.seconds=bridge_duration(duration,fps,meta,ns.start_at,pts_video)
+            # Only the private video worker changes its batch length. No audio
+            # or indexed segments use this path. Validate cadence before sizing.
+            if qhd and plus:
+                ns.video_segment_seconds = 3
+                _video_engine_module.SEGMENT_SECONDS = ns.video_segment_seconds
+                print('[IINA Motion] QHD Plus video batch 3s', flush=True)
             source_info['supported']=True
             source_info['adaptive_eligible']=bool(not pts_video and AdaptiveVideo.supported(meta,fps,width))
         except RuntimeError as error:
@@ -1195,12 +1211,15 @@ def run(ns):
             colors={**meta,'color_range':'pc'} if full_range else meta
             engine.motion_color_args=bridge_color_args(colors)
             engine.motion_color_filter=bridge_color_filter(colors)
-            engine.require_owned_input = hevc10
-            engine.fixed_plan = hevc10
+            print('[IINA Motion] Plus active', plus, flush=True)
+            engine.use_plus = plus
+            engine.context24 = 0.25 if plus else 1.0
+            engine.require_owned_input = hevc10 or plus
+            engine.fixed_plan = hevc10 or qhd
             if high_fhd:
                 resources.raw_limit = VALIDATED_FHD10_LIMIT
-            engine.require_realtime = ten_bit or meta['width'] > 1920 or meta['height'] > 1080
-            engine.allow_pts_repair = not (ten_bit or wide or meta.get('codec_name')=='vp9')
+            engine.require_realtime = plus or ten_bit or meta['width'] > 1920 or meta['height'] > 1080
+            engine.allow_pts_repair = not (plus or ten_bit or wide or meta.get('codec_name')=='vp9')
             if meta.get('codec_name')=='av1':
                 engine.motion_color_args+=('-bsf:v','h264_metadata=colour_primaries=1:transfer_characteristics=1:'
                                                     'matrix_coefficients=1:video_full_range_flag=0')

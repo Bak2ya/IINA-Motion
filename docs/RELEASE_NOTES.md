@@ -1,3 +1,25 @@
+## v0.6.0 · 2YA.v02 · 베타 / Beta
+
+### 한국어
+
+- 조건에 맞는 FHD와 QHD 영상에는 더 작은 블록과 반 픽셀 단위로 움직임을 찾는 MVTools Plus를 사용합니다. 사이드바에서 현재 영상의 보간과 다음 영상부터의 자동 시작을 따로 켜고 끌 수 있습니다.
+- 고성능 모드에서 2560×1440 보간을 추가했습니다. 통합 메모리 48GiB 이상, 정상 메모리 압력, 24.000fps 고정 프레임률 H.264 8비트 4:2:0, 제한 범위 SDR과 명시된 BT.709 색 정보가 필요합니다. 23.976fps QHD와 4K·HDR은 원본으로 재생합니다.
+- QHD에서 준비한 보간 영상이 끝나면 같은 영상 트랙에서 원본을 이어 재생할 수 있습니다. 단일 로컬 영상 트랙과 정상적인 재생 상태가 필요합니다. 음성과 자막은 원본을 사용합니다.
+- 탐색 직후 소리가 잠시 비거나 구간 교체와 일시정지 해제 때 화면이 잠시 끊길 수 있습니다. 장면 전환이나 빠른 움직임에는 잔상이 남을 수 있습니다.
+
+### English
+
+- MVTools Plus uses smaller blocks and half-pixel motion estimates for eligible FHD and QHD video. The sidebar separates interpolation for the current file from automatic start for subsequent files.
+- High Performance adds 2560×1440 on Macs with at least 48 GiB of unified memory and normal memory pressure. QHD requires constant 24.000 fps H.264, 8-bit 4:2:0 limited-range SDR and explicit BT.709 color tags. QHD at 23.976 fps, 4K and HDR play at the source rate.
+- With a single local video track and stable playback, prepared QHD footage can run into the original video on the same track. Source audio and subtitles stay available.
+- Seeking can briefly interrupt audio. Window changes and resuming playback can cause a brief visual hitch. Fast movement and cuts can still show artifacts.
+
+Installer v0.6.0 · 플러그인 0.6.0 · 2YA.v02 · 2W.53
+
+[설치 안내](../README.md) · [Installation](README.en.md) · [이전 베타 v0.5.1](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.5.1) · [Golden Gate](https://github.com/Bak2ya/IINA-Motion/releases/tag/v0.4.40)
+
+---
+
 # v0.5.1 · 2YA.v01
 
 한국어 기본 오프라인 설치 안내와 루트 설치·제거 명령을 제공합니다. 보간 엔진 2W.52와 플러그인 0.5.0을 함께 제공합니다.

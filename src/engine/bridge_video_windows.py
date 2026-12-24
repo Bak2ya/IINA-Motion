@@ -123,6 +123,7 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
     epoch = None
     parts = {}
     fixed = getattr(engine, "fixed_plan", False)
+    plus_fixed = fixed and getattr(engine,"use_plus",False)
     anchor = None
     consume_rate = 1.4 if fixed else .40
     fragment_bytes = 0
@@ -165,6 +166,14 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                 last_failure = None
                 final_error = None
                 publish('preparing')
+            # A paused first cursor has no consumption horizon. Do not lock
+            # QHD to its stationary position while playback is about to start.
+            # Finish an already running fragment, but schedule no new one.
+            if plus_fixed and cursor['paused']:
+                counts['paused_waits'] += 1
+                stable_position = previous_position = previous_speed = None
+                time.sleep(.10)
+                continue
             if held(cursor):
                 stable_position = previous_position = previous_speed = None
                 time.sleep(.10)
@@ -183,8 +192,19 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
             previous_position, previous_speed = position, speed
             stable_seconds = 0 if stable_position is None else position - stable_position
             capacity = window_capacity(step, speed, stable_seconds, consume_rate, fragment_bytes)
+            waiting = bool(entry and position < entry['until_s']-TAIL_SECONDS and
+                           cursor['until'] < entry['until_s']-.01)
+            # Prepare at most one fragment during player acknowledgement.
+            # Never publish a successor until the current track is owned.
+            # A new QHD window can arrive before its start time. Use
+            # that lead to prefetch a single fragment. If the player can
+            # already switch, reserve this short interval for the decoder.
+            early = not (plus_fixed and step == 3) or (waiting and position < entry['from_s'] - .35)
+            pending = (waiting and plus_fixed and early and not cursor['paused'] and
+                       position >= entry['from_s'] - step and
+                       entry['until_s'] + step <= duration)
             if (entry and position < entry['until_s']-TAIL_SECONDS and
-                    (cursor['paused'] or cursor['until'] < entry['until_s']-.01)):
+                    (cursor['paused'] or (waiting and not pending))):
                 time.sleep(.10)
                 continue
             # Start the next bounded clip early enough to finish it before its
@@ -198,13 +218,19 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                 target = max(target, cursor['until']-4)
             first = min(engine.count-1, int(target // step))
             if fixed:
-                capacity = MIN_SEGMENTS if cursor['paused'] else 6
+                # Keep the same 12-second horizon and byte ceiling. The first
+                # 3-second piece in each successor is shared with its predecessor.
+                capacity = MIN_SEGMENTS if cursor['paused'] else (4 if plus_fixed and step == 3 else 6)
                 overlap = entry and position < entry['until_s'] - .8
                 if anchor is None or position >= (anchor + capacity) * step - .8:
                     if overlap:
                         anchor = max(0, round(entry['until_s'] / step) - 1)
                     else:
-                        lead = 0 if cursor['paused'] else max(10, capacity * consume_rate + 1) * speed
+                        # Give a 4 x 3s QHD window its full real-time preparation
+                        # horizon. Enter near its first timestamp, without moving the
+                        # playhead. Leave a shorter final window at the tail.
+                        horizon = 12 if plus_fixed and step == 3 else 10
+                        lead = 0 if cursor['paused'] else max(horizon, capacity * consume_rate + 1) * speed
                         anchor = min(max(0, engine.count - capacity), int((position + lead) // step))
                 first = anchor
             end = min(engine.count, first+capacity)
@@ -217,6 +243,9 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
             parts = {index:path for index,path in parts.items()
                      if first <= index < end and path.is_file()}
             index = next((i for i in range(first,end) if i not in parts), None)
+            if pending and (index is None or index != round(entry['until_s'] / step)):
+                time.sleep(.05)
+                continue
             def superseded():
                 current = read_cursor(cursor_path, duration)
                 return (stop_path.is_file() or current is None or
@@ -234,6 +263,11 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                     if current is None or current['epoch'] != epoch or held(current) or stop_path.is_file():
                         counts['superseded_results'] += 1
                         continue
+                    if plus_fixed:
+                        # Decode can take almost a whole segment. Re-read the active
+                        # track's runway instead of deciding with stale lead time.
+                        remaining = current['until'] - current['position']
+                        speed = current['speed']
                     if getattr(engine, 'cache_hits', 0) > hits_before:
                         counts['reused_segments'] += 1
                     else:
@@ -242,9 +276,11 @@ def serve_windows(engine, ready_path, stop_path, cursor_path, max_wall, duration
                         fragment_bytes = .75*fragment_bytes + .25*size if fragment_bytes else size
                     parts[index] = fragment
                     counts['motion_segments'] += 1
+                if pending:
+                    continue
                 files, byte_limited = contiguous_parts(parts, first, end)
                 count = len(files)
-                deadline = entry and remaining <= max(1.5, consume_rate * speed + .5)
+                deadline = entry and remaining <= (max(3.0, consume_rate * speed + 1.8) if plus_fixed else max(1.5, consume_rate * speed + .5))
                 if fixed and count < end-first and not byte_limited and not deadline:
                     continue
                 if count < MIN_SEGMENTS or (count < end-first and

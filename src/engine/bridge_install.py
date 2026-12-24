@@ -16,7 +16,7 @@ import bridge_manager_2u as manager
 from motion_admin import Installation, PLUGIN_IDS, RECEIPT, load_json
 
 SOURCE = Path(__file__).resolve().parent
-PLUGIN_ARCHIVE = 'IINA-Motion-2W.52.iinaplgz'
+PLUGIN_ARCHIVE = 'IINA-Motion-2W.53.iinaplgz'
 RUNTIME_FILES = (
     'bridge_manager_2u.py', 'bridge_runtime_preflight.py', 'bridge_long_audio.py',
     'bridge_adaptive_video.py', 'bridge_video_windows.py', 'bridge_indexed_video.py',
@@ -42,7 +42,7 @@ def check_package(source=SOURCE):
         expected = {'Info.json', 'main.js', 'sidebar.html', 'preferences.html'}
         if set(plugin.namelist()) != expected or plugin.testzip() is not None:
             raise ValueError('plugin_archive')
-        if json.loads(plugin.read('Info.json'))['version'] != '0.5.0':
+        if json.loads(plugin.read('Info.json'))['version'] != '0.6.0':
             raise ValueError('plugin_version')
         for name in expected:
             if plugin.read(name) != (plugin_dir / name).read_bytes():
@@ -84,7 +84,7 @@ def swap_runtime(replacement):
 
 def install(source=SOURCE):
     receipt = {'schema':1,'revision':manager.REVISION,'engine_display_version':manager.ENGINE_DISPLAY_VERSION,
-               'plugin_version':'0.5.0',
+               'plugin_version':'0.6.0',
                'sha256':{name:sha256((source/name).read_bytes()).hexdigest() for name in RUNTIME_FILES},
                'plugin_sha256':{name:sha256((plugin_files(source)/name).read_bytes()).hexdigest()
                                 for name in ('Info.json','main.js','preferences.html','sidebar.html')}}
@@ -183,7 +183,7 @@ def main():
         if action in ('check','install','recover-startup'):
             check_package()
         if action == 'check':
-            print('2W.52 패키지 · Python 구문 · 플러그인 대조 통과')
+            print('2W.53 패키지 · Python 구문 · 플러그인 대조 통과')
         elif action == 'install':
             if manager.standalone_preflight() != 0:
                 return 3
